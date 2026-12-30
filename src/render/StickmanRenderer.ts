@@ -4,6 +4,8 @@ import { renderWeapon } from '../weapons/weaponRenderer';
 import { WEAPON_META } from '../weapons/weaponRegistry';
 import { hexToRgba, hslToHex } from './colorScripts';
 
+const OUTLINE = '#0d1117';
+
 function drawCapsule(
   ctx: CanvasRenderingContext2D,
   a: Vec2,
@@ -43,164 +45,221 @@ export class StickmanRenderer {
     time: number,
   ): void {
     const rig = player.rig;
+    const isDomain = state.activeDomain !== null;
     const isRainbow = player.status.unoMode === 'rainbow';
-    const rainbowHex = hslToHex((time * 240 + player.id * 90) % 360, 0.96, 0.7);
-    const rim = isRainbow ? rainbowHex : player.rimColor || player.color;
-    const spirit = isRainbow ? hslToHex((time * 240 + 110) % 360, 0.95, 0.62) : player.color;
+    const rainbowHex = hslToHex((time * 240 + player.id * 90) % 360, 0.96, 0.58);
     const flashing = player.hitFlashTimer > 0;
-    const coreColor = flashing ? '#f4feff' : '#071019';
+    const bodyColor = flashing ? '#ffffff' : isRainbow ? rainbowHex : player.color;
+    const rim = isRainbow ? rainbowHex : player.rimColor || player.color;
 
-    // 1. Subtle luminous ambient aura behind stickman.
-    const auraR = player.domainCharge >= 100 || isRainbow ? 48 : 34;
-    const auraGrad = ctx.createRadialGradient(rig.hip.x, rig.hip.y - 12, 2, rig.hip.x, rig.hip.y - 12, auraR);
-    auraGrad.addColorStop(0, hexToRgba(spirit, player.domainCharge >= 100 ? 0.34 : 0.18));
-    auraGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = auraGrad;
-    ctx.beginPath();
-    ctx.arc(rig.hip.x, rig.hip.y - 12, auraR, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 2. Subtle dotted linear aim trajectory arc (exact joystick angle, zero auto-aim!).
-    const hasRanged = WEAPON_META[player.weaponId]?.hasRangedAim ?? false;
-    if (state.settings.showAimArc && player.aiming && hasRanged) {
-      this.drawAimArc(ctx, emissiveCtx, player, rim);
+    // 1. Subtle aura ONLY during Domain Expansion or Rainbow mode (keeps normal play razor crisp!).
+    if (isDomain || isRainbow) {
+      const auraR = player.domainCharge >= 100 || isRainbow ? 46 : 36;
+      const auraGrad = ctx.createRadialGradient(
+        rig.hip.x,
+        rig.hip.y - 12,
+        2,
+        rig.hip.x,
+        rig.hip.y - 12,
+        auraR,
+      );
+      auraGrad.addColorStop(0, hexToRgba(bodyColor, isRainbow ? 0.34 : 0.24));
+      auraGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(rig.hip.x, rig.hip.y - 12, auraR, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // 3. Flowing 5-node Verlet spirit scarf ribbon behind body.
-    this.drawScarf(ctx, emissiveCtx, player, spirit, rim, isRainbow, time);
+    // 2. Clean dotted linear aim trajectory arc (exact joystick angle, zero auto-aim!).
+    const hasRanged = WEAPON_META[player.weaponId]?.hasRangedAim ?? false;
+    if (state.settings.showAimArc && player.aiming && hasRanged) {
+      this.drawAimArc(ctx, emissiveCtx, player, bodyColor, isDomain);
+    }
 
-    // 4. Time-slow ring under feet if slowed.
+    // 3. Flowing scarf ribbon only during Domain Expansion or UNO Rainbow (keeps normal stickmen ultra-clean).
+    if (isDomain || isRainbow) {
+      this.drawScarf(ctx, emissiveCtx, player, bodyColor, rim, isRainbow, time);
+    }
+
+    // 4. Jump-hold charge arc right under feet when holding UP (~0.85s charge feel).
+    const jumpCharge = player.input.jumpHoldProgress ?? 0;
+    if (jumpCharge > 0.08) {
+      this.drawJumpChargeArc(ctx, player, jumpCharge, bodyColor);
+    }
+
+    // 5. Time-slow ring under feet if slowed.
     if (player.status.slowedByTime) {
       ctx.save();
-      ctx.strokeStyle = hexToRgba('#32e875', 0.78);
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#111111';
+      ctx.lineWidth = 4.2;
       ctx.setLineDash([6, 5]);
       ctx.beginPath();
       ctx.ellipse(player.x, player.y + player.height * 0.45, 26, 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#2de64b';
+      ctx.lineWidth = 2.2;
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
     }
 
-    // 5. IK Silhouette body (outer vivid rim + inner dark-velvet core) with subtle squash-and-stretch.
-    const drawLimbs = (target: CanvasRenderingContext2D, emissive: boolean) => {
-      target.save();
-      const pivotX = rig.hip.x;
-      const pivotY = rig.hip.y;
-      target.translate(pivotX, pivotY);
-      target.scale(rig.squashX || 1, rig.squashY || 1);
-      target.translate(-pivotX, -pivotY);
+    // 6. Bold Classic Supreme Duelist Stickman: thick crisp BLACK outline + SOLID vibrant player-color fill!
+    ctx.save();
+    const pivotX = rig.hip.x;
+    const pivotY = rig.hip.y;
+    ctx.translate(pivotX, pivotY);
+    ctx.scale(rig.squashX || 1, rig.squashY || 1);
+    ctx.translate(-pivotX, -pivotY);
 
-      const rimW = emissive ? 4.4 : 3.2;
-      const limbBase = 6.2;
-      const legBase = 6.8;
+    const torsoOut = 12.5;
+    const torsoFill = 7.5;
+    const limbOut = 10.0;
+    const limbFill = 5.5;
 
-      if (emissive) {
-        target.globalAlpha = flashing ? 0.95 : 0.62;
-        drawCapsule(target, rig.hip, rig.kneeL, legBase + rimW * 0.7, spirit);
-        drawCapsule(target, rig.kneeL, rig.footL, legBase * 0.8 + rimW * 0.7, spirit);
-        drawCapsule(target, rig.shoulder, rig.elbowL, limbBase * 0.88 + rimW * 0.6, spirit);
-        drawCapsule(target, rig.elbowL, rig.handL, limbBase * 0.72 + rimW * 0.6, spirit);
+    // Back leg
+    drawCapsule(ctx, rig.hip, rig.kneeL, limbOut, OUTLINE);
+    drawCapsule(ctx, rig.kneeL, rig.footL, limbOut, OUTLINE);
+    drawCapsule(ctx, rig.hip, rig.kneeL, limbFill, bodyColor);
+    drawCapsule(ctx, rig.kneeL, rig.footL, limbFill, bodyColor);
 
-        drawCapsule(target, rig.hip, rig.shoulder, 9.6 + rimW * 0.7, rim);
-        drawCapsule(target, rig.hip, rig.kneeR, legBase + rimW * 0.7, rim);
-        drawCapsule(target, rig.kneeR, rig.footR, legBase * 0.8 + rimW * 0.7, rim);
-        drawCapsule(target, rig.shoulder, rig.elbowR, limbBase * 0.9 + rimW * 0.6, rim);
-        drawCapsule(target, rig.elbowR, rig.handR, limbBase * 0.76 + rimW * 0.6, rim);
+    // Back arm
+    drawCapsule(ctx, rig.shoulder, rig.elbowL, limbOut, OUTLINE);
+    drawCapsule(ctx, rig.elbowL, rig.handL, limbOut, OUTLINE);
+    drawCapsule(ctx, rig.shoulder, rig.elbowL, limbFill, bodyColor);
+    drawCapsule(ctx, rig.elbowL, rig.handL, limbFill, bodyColor);
 
-        target.fillStyle = rim;
-        target.beginPath();
-        target.arc(rig.head.x, rig.head.y, 11.4, 0, Math.PI * 2);
-        target.fill();
-      } else {
-        // Back leg & arm slightly dimmed for readable depth.
-        const backRim = hexToRgba(spirit, 0.74);
-        drawCapsule(target, rig.hip, rig.kneeL, legBase + rimW, backRim);
-        drawCapsule(target, rig.kneeL, rig.footL, legBase * 0.78 + rimW, backRim);
-        drawCapsule(target, rig.hip, rig.kneeL, legBase, coreColor);
-        drawCapsule(target, rig.kneeL, rig.footL, legBase * 0.78, coreColor);
+    // Torso
+    drawCapsule(ctx, rig.hip, rig.shoulder, torsoOut, OUTLINE);
+    drawCapsule(ctx, rig.hip, rig.shoulder, torsoFill, bodyColor);
 
-        drawCapsule(target, rig.shoulder, rig.elbowL, limbBase * 0.86 + rimW, backRim);
-        drawCapsule(target, rig.elbowL, rig.handL, limbBase * 0.72 + rimW, backRim);
-        drawCapsule(target, rig.shoulder, rig.elbowL, limbBase * 0.86, coreColor);
-        drawCapsule(target, rig.elbowL, rig.handL, limbBase * 0.72, coreColor);
-
-        // Torso with kinetic energy vein overlay when Black Panther kineticCharge > 0.
-        drawCapsule(target, rig.hip, rig.shoulder, 9.4 + rimW + 0.6, rim);
-        drawCapsule(target, rig.hip, rig.shoulder, 9.4, coreColor);
-
-        if (player.status.kineticCharge > 0.5) {
-          const kcAlpha = Math.min(1, player.status.kineticCharge / 30);
-          drawCapsule(target, rig.hip, rig.shoulder, 3.6, hexToRgba('#c26bff', kcAlpha));
-        }
-
-        // Front leg & weapon arm.
-        drawCapsule(target, rig.hip, rig.kneeR, legBase + rimW, rim);
-        drawCapsule(target, rig.kneeR, rig.footR, legBase * 0.78 + rimW, rim);
-        drawCapsule(target, rig.hip, rig.kneeR, legBase, coreColor);
-        drawCapsule(target, rig.kneeR, rig.footR, legBase * 0.78, coreColor);
-
-        drawCapsule(target, rig.shoulder, rig.elbowR, limbBase * 0.88 + rimW, rim);
-        drawCapsule(target, rig.elbowR, rig.handR, limbBase * 0.76 + rimW, rim);
-        drawCapsule(target, rig.shoulder, rig.elbowR, limbBase * 0.88, coreColor);
-        drawCapsule(target, rig.elbowR, rig.handR, limbBase * 0.76, coreColor);
-
-        // Head velvet core + crisp luminous rim ring.
-        target.fillStyle = coreColor;
-        target.beginPath();
-        target.arc(rig.head.x, rig.head.y, 10.2, 0, Math.PI * 2);
-        target.fill();
-        target.strokeStyle = rim;
-        target.lineWidth = 2.6;
-        target.stroke();
-
-        // Expressive glowing Ori spirit eyes oriented by facing direction.
-        const eyeX = rig.head.x + player.facing * 4.2;
-        const eyeY = rig.head.y - 1.2;
-        target.fillStyle = '#ffffff';
-        target.beginPath();
-        target.ellipse(eyeX, eyeY, 2.2, 2.7, player.facing * 0.14, 0, Math.PI * 2);
-        target.fill();
-        target.fillStyle = spirit;
-        target.beginPath();
-        target.ellipse(eyeX - player.facing * 4.2, eyeY + 0.5, 1.3, 2.1, player.facing * 0.1, 0, Math.PI * 2);
-        target.fill();
-      }
-
-      // Spirit head accessory.
-      this.drawAccessory(target, player, rim, spirit, time, emissive);
-
-      target.restore();
-    };
-
-    drawLimbs(ctx, false);
-    if (emissiveCtx) {
-      drawLimbs(emissiveCtx, true);
+    if (player.status.kineticCharge > 0.5) {
+      const kcAlpha = Math.min(1, player.status.kineticCharge / 30);
+      drawCapsule(ctx, rig.hip, rig.shoulder, 3.4, hexToRgba('#b84dff', kcAlpha));
     }
 
-    // 6. Equipped weapon rendering (peer contract!).
+    // Front leg
+    drawCapsule(ctx, rig.hip, rig.kneeR, limbOut, OUTLINE);
+    drawCapsule(ctx, rig.kneeR, rig.footR, limbOut, OUTLINE);
+    drawCapsule(ctx, rig.hip, rig.kneeR, limbFill, bodyColor);
+    drawCapsule(ctx, rig.kneeR, rig.footR, limbFill, bodyColor);
+
+    // Front weapon arm
+    drawCapsule(ctx, rig.shoulder, rig.elbowR, limbOut, OUTLINE);
+    drawCapsule(ctx, rig.elbowR, rig.handR, limbOut, OUTLINE);
+    drawCapsule(ctx, rig.shoulder, rig.elbowR, limbFill, bodyColor);
+    drawCapsule(ctx, rig.elbowR, rig.handR, limbFill, bodyColor);
+
+    // Head: solid vibrant player-color circle with crisp 3px black outline!
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.arc(rig.head.x, rig.head.y, 11.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Head accessory (only drawn if player picked one, crisp black outline).
+    this.drawAccessory(ctx, player, bodyColor, time, false);
+
+    ctx.restore();
+
+    // Emissive pass kept very subtle in normal play (stronger on hit flash, rainbow, or Domain Expansion).
+    if (emissiveCtx && (flashing || isRainbow || isDomain)) {
+      emissiveCtx.save();
+      emissiveCtx.translate(pivotX, pivotY);
+      emissiveCtx.scale(rig.squashX || 1, rig.squashY || 1);
+      emissiveCtx.translate(-pivotX, -pivotY);
+      emissiveCtx.globalAlpha = flashing ? 0.85 : isRainbow ? 0.52 : 0.34;
+
+      drawCapsule(emissiveCtx, rig.hip, rig.kneeL, limbFill + 2, bodyColor);
+      drawCapsule(emissiveCtx, rig.kneeL, rig.footL, limbFill + 2, bodyColor);
+      drawCapsule(emissiveCtx, rig.shoulder, rig.elbowL, limbFill + 2, bodyColor);
+      drawCapsule(emissiveCtx, rig.elbowL, rig.handL, limbFill + 2, bodyColor);
+      drawCapsule(emissiveCtx, rig.hip, rig.shoulder, torsoFill + 2.5, bodyColor);
+      drawCapsule(emissiveCtx, rig.hip, rig.kneeR, limbFill + 2, bodyColor);
+      drawCapsule(emissiveCtx, rig.kneeR, rig.footR, limbFill + 2, bodyColor);
+      drawCapsule(emissiveCtx, rig.shoulder, rig.elbowR, limbFill + 2, bodyColor);
+      drawCapsule(emissiveCtx, rig.elbowR, rig.handR, limbFill + 2, bodyColor);
+      emissiveCtx.fillStyle = bodyColor;
+      emissiveCtx.beginPath();
+      emissiveCtx.arc(rig.head.x, rig.head.y, 12, 0, Math.PI * 2);
+      emissiveCtx.fill();
+      this.drawAccessory(emissiveCtx, player, bodyColor, time, true);
+      emissiveCtx.restore();
+    }
+
+    // 7. Equipped weapon rendering (peer contract!).
     renderWeapon(ctx, player, time, false);
     if (emissiveCtx) {
       renderWeapon(emissiveCtx, player, time, true);
     }
 
-    // 7. UNO Deck floating active card aura pip near hand.
+    // 8. UNO Deck floating active card aura pip near hand.
     if (player.weaponId === 'uno_deck') {
       this.drawUnoCardPip(ctx, emissiveCtx, player, time, isRainbow);
     }
 
-    // 8. Status effect VFX (glue, frost, burn, reverse, pin, bubble, kinetic).
+    // 9. Status effect VFX (glue, frost, burn, reverse, pin, bubble).
     this.drawStatusVfx(ctx, emissiveCtx, player, time);
 
-    // 9. Crisp floating HP pill, numeric HP, P1..P4 tag, and Domain-Ready halo.
-    this.drawPlayerTag(ctx, emissiveCtx, player, rim, time);
+    // 10. Crisp classic Supreme Duelist HP bar + bold white outlined numeric HP directly above head.
+    this.drawPlayerTag(ctx, emissiveCtx, player, bodyColor, time);
+  }
+
+  private drawJumpChargeArc(
+    ctx: CanvasRenderingContext2D,
+    player: PlayerState,
+    charge: number,
+    bodyColor: string,
+  ): void {
+    const k = Math.max(0, Math.min(1, charge));
+    const cx = player.x;
+    const cy = player.y + player.height * 0.44;
+    const rx = 24;
+    const ry = 7.5;
+    const startAngle = Math.PI * 0.1;
+    const span = Math.PI * 0.8;
+    const full = k >= 0.96;
+
+    ctx.save();
+    // Crisp dark backing arc.
+    ctx.strokeStyle = 'rgba(13, 17, 23, 0.72)';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, startAngle, startAngle + span);
+    ctx.stroke();
+
+    // Vibrant charge fill arc.
+    ctx.strokeStyle = full ? '#ffe600' : bodyColor;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, startAngle, startAngle + span * k);
+    ctx.stroke();
+
+    // Tiny vertical upward chevron pop when fully charged.
+    if (full) {
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(cx - 7, cy - 2);
+      ctx.lineTo(cx, cy - 9);
+      ctx.lineTo(cx + 7, cy - 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffe600';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawAimArc(
     ctx: CanvasRenderingContext2D,
     emissiveCtx: CanvasRenderingContext2D | null,
     player: PlayerState,
-    rim: string,
+    bodyColor: string,
+    isDomain: boolean,
   ): void {
     const startX = player.rig.weaponTip.x || player.x;
     const startY = player.rig.weaponTip.y || player.y - 10;
@@ -214,16 +273,20 @@ export class StickmanRenderer {
       const dist = i * spacing;
       const dx = startX + cos * dist;
       const dy = startY + sin * dist;
-      const fade = (1 - i / (dots + 1)) * 0.72;
-      const r = 3.2 - (i / dots) * 1.4;
-      ctx.fillStyle = hexToRgba(rim, fade);
+      const fade = (1 - i / (dots + 1)) * 0.9;
+      const r = 3.8 - (i / dots) * 1.4;
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = bodyColor;
       ctx.beginPath();
       ctx.arc(dx, dy, r, 0, Math.PI * 2);
       ctx.fill();
-      if (emissiveCtx && i <= 6) {
-        emissiveCtx.fillStyle = hexToRgba(rim, fade * 0.55);
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      if (emissiveCtx && isDomain && i <= 6) {
+        emissiveCtx.fillStyle = hexToRgba(bodyColor, fade * 0.45);
         emissiveCtx.beginPath();
-        emissiveCtx.arc(dx, dy, r * 1.6, 0, Math.PI * 2);
+        emissiveCtx.arc(dx, dy, r * 1.5, 0, Math.PI * 2);
         emissiveCtx.fill();
       }
     }
@@ -234,7 +297,7 @@ export class StickmanRenderer {
     ctx: CanvasRenderingContext2D,
     emissiveCtx: CanvasRenderingContext2D | null,
     player: PlayerState,
-    spirit: string,
+    bodyColor: string,
     rim: string,
     isRainbow: boolean,
     time: number,
@@ -250,14 +313,22 @@ export class StickmanRenderer {
         const a = nodes[i];
         const b = nodes[i + 1];
         const t = i / (nodes.length - 1);
-        const w = (7.4 * (1 - t * 0.78)) + (emissive ? 2.2 : 0);
+        const w = 7.0 * (1 - t * 0.72) + (emissive ? 2 : 0);
         const segColor = isRainbow
-          ? hslToHex((time * 260 + i * 52) % 360, 0.95, emissive ? 0.65 : 0.72)
+          ? hslToHex((time * 260 + i * 52) % 360, 0.95, 0.62)
           : i === nodes.length - 2
             ? rim
-            : spirit;
+            : bodyColor;
 
-        target.strokeStyle = hexToRgba(segColor, emissive ? 0.55 * (1 - t * 0.45) : 0.92 * (1 - t * 0.35));
+        if (!emissive) {
+          target.strokeStyle = OUTLINE;
+          target.lineWidth = w + 3.2;
+          target.beginPath();
+          target.moveTo(a.x, a.y);
+          target.lineTo(b.x, b.y);
+          target.stroke();
+        }
+        target.strokeStyle = hexToRgba(segColor, emissive ? 0.48 * (1 - t * 0.45) : 0.95);
         target.lineWidth = w;
         target.beginPath();
         target.moveTo(a.x, a.y);
@@ -274,8 +345,7 @@ export class StickmanRenderer {
   private drawAccessory(
     ctx: CanvasRenderingContext2D,
     player: PlayerState,
-    rim: string,
-    spirit: string,
+    bodyColor: string,
     time: number,
     emissive: boolean,
   ): void {
@@ -286,19 +356,23 @@ export class StickmanRenderer {
     const f = player.facing;
 
     ctx.save();
-    ctx.strokeStyle = rim;
-    ctx.fillStyle = emissive ? spirit : '#071019';
-    ctx.lineWidth = emissive ? 2.8 : 2.1;
+    ctx.strokeStyle = emissive ? bodyColor : OUTLINE;
+    ctx.fillStyle = bodyColor;
+    ctx.lineWidth = emissive ? 2.4 : 2.6;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
     switch (acc) {
       case 'spirit_ears': {
-        // Ori-inspired graceful swept twin spirit ears.
         for (const scale of [1, 0.76]) {
           ctx.beginPath();
           ctx.moveTo(hx - f * 2 * scale, hy - 8);
-          ctx.quadraticCurveTo(hx - f * 12 * scale, hy - 18, hx - f * 22 * scale, hy - 14 - (scale === 1 ? 3 : 0));
+          ctx.quadraticCurveTo(
+            hx - f * 12 * scale,
+            hy - 19,
+            hx - f * 23 * scale,
+            hy - 14 - (scale === 1 ? 3 : 0),
+          );
           ctx.quadraticCurveTo(hx - f * 10 * scale, hy - 9, hx - f * 5 * scale, hy - 5);
           ctx.closePath();
           ctx.fill();
@@ -309,26 +383,33 @@ export class StickmanRenderer {
 
       case 'halo': {
         const hover = Math.sin(time * 4 + player.id) * 1.8;
-        ctx.strokeStyle = emissive ? spirit : '#fff3b0';
-        ctx.lineWidth = emissive ? 3.5 : 2.4;
+        if (!emissive) {
+          ctx.strokeStyle = OUTLINE;
+          ctx.lineWidth = 5.4;
+          ctx.beginPath();
+          ctx.ellipse(hx, hy - 20 + hover, 11.5, 3.6, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#ffe600';
+        ctx.lineWidth = 2.8;
         ctx.beginPath();
-        ctx.ellipse(hx, hy - 19 + hover, 11.5, 3.6, 0, 0, Math.PI * 2);
+        ctx.ellipse(hx, hy - 20 + hover, 11.5, 3.6, 0, 0, Math.PI * 2);
         ctx.stroke();
         break;
       }
 
       case 'crown': {
-        ctx.fillStyle = emissive ? '#ffd95e' : '#ffe173';
-        ctx.strokeStyle = '#fff5c2';
-        ctx.lineWidth = 1.3;
+        ctx.fillStyle = '#ffe13b';
+        ctx.strokeStyle = emissive ? '#ffe13b' : OUTLINE;
+        ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.moveTo(hx - 9, hy - 8);
-        ctx.lineTo(hx - 10, hy - 17);
-        ctx.lineTo(hx - 4, hy - 13);
-        ctx.lineTo(hx, hy - 20);
-        ctx.lineTo(hx + 4, hy - 13);
-        ctx.lineTo(hx + 10, hy - 17);
-        ctx.lineTo(hx + 9, hy - 8);
+        ctx.moveTo(hx - 9, hy - 9);
+        ctx.lineTo(hx - 11, hy - 19);
+        ctx.lineTo(hx - 4, hy - 14);
+        ctx.lineTo(hx, hy - 22);
+        ctx.lineTo(hx + 4, hy - 14);
+        ctx.lineTo(hx + 11, hy - 19);
+        ctx.lineTo(hx + 9, hy - 9);
         ctx.closePath();
         ctx.fill();
         if (!emissive) ctx.stroke();
@@ -336,31 +417,38 @@ export class StickmanRenderer {
       }
 
       case 'horns': {
-        ctx.strokeStyle = rim;
         for (const side of [-1, 1]) {
           ctx.beginPath();
-          ctx.moveTo(hx + side * 6, hy - 7);
-          ctx.quadraticCurveTo(hx + side * 14, hy - 15, hx + side * 10, hy - 23);
+          ctx.moveTo(hx + side * 6, hy - 8);
+          ctx.quadraticCurveTo(hx + side * 14, hy - 16, hx + side * 10, hy - 24);
+          if (!emissive) {
+            ctx.strokeStyle = OUTLINE;
+            ctx.lineWidth = 6.2;
+            ctx.stroke();
+          }
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.8;
           ctx.stroke();
         }
         break;
       }
 
       case 'leaf_crest': {
-        ctx.fillStyle = emissive ? '#5cffb0' : '#3df59b';
-        ctx.strokeStyle = '#c4ffe2';
-        ctx.lineWidth = 1.2;
+        ctx.fillStyle = '#2de64b';
+        ctx.strokeStyle = emissive ? '#2de64b' : OUTLINE;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.moveTo(hx, hy - 10);
-        ctx.quadraticCurveTo(hx - f * 10, hy - 20, hx - f * 4, hy - 25);
-        ctx.quadraticCurveTo(hx + f * 3, hy - 18, hx, hy - 10);
+        ctx.moveTo(hx, hy - 11);
+        ctx.quadraticCurveTo(hx - f * 10, hy - 21, hx - f * 4, hy - 26);
+        ctx.quadraticCurveTo(hx + f * 3, hy - 19, hx, hy - 11);
         ctx.fill();
         if (!emissive) ctx.stroke();
         ctx.beginPath();
-        ctx.moveTo(hx + f * 1, hy - 10);
-        ctx.quadraticCurveTo(hx + f * 11, hy - 15, hx + f * 12, hy - 20);
-        ctx.quadraticCurveTo(hx + f * 5, hy - 14, hx + f * 1, hy - 10);
+        ctx.moveTo(hx + f * 1, hy - 11);
+        ctx.quadraticCurveTo(hx + f * 11, hy - 16, hx + f * 12, hy - 21);
+        ctx.quadraticCurveTo(hx + f * 5, hy - 15, hx + f * 1, hy - 11);
         ctx.fill();
+        if (!emissive) ctx.stroke();
         break;
       }
     }
@@ -378,7 +466,7 @@ export class StickmanRenderer {
     const hoverX = player.rig.handR.x + player.facing * 12;
     const hoverY = player.rig.handR.y - 12 + Math.sin(time * 5 + player.id) * 2.5;
     const hex = isRainbow
-      ? hslToHex((time * 280) % 360, 0.96, 0.65)
+      ? hslToHex((time * 280) % 360, 0.96, 0.58)
       : UNO_COLOR_MAP[player.status.unoColor]?.hex ?? '#38e878';
 
     ctx.save();
@@ -386,12 +474,12 @@ export class StickmanRenderer {
     ctx.rotate(player.facing * 0.28 + Math.sin(time * 3.5) * 0.12);
     ctx.fillStyle = hex;
     ctx.beginPath();
-    ctx.roundRect(-6, -8.5, 12, 17, 2.5);
+    ctx.roundRect(-6.5, -9, 13, 18, 2.5);
     ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
     ctx.beginPath();
     ctx.ellipse(0, 0, 3.8, 5.2, -0.35, 0, Math.PI * 2);
     ctx.fill();
@@ -399,9 +487,9 @@ export class StickmanRenderer {
 
     if (emissiveCtx) {
       emissiveCtx.save();
-      emissiveCtx.fillStyle = hexToRgba(hex, 0.78);
+      emissiveCtx.fillStyle = hexToRgba(hex, 0.55);
       emissiveCtx.beginPath();
-      emissiveCtx.arc(hoverX, hoverY, 12, 0, Math.PI * 2);
+      emissiveCtx.arc(hoverX, hoverY, 11, 0, Math.PI * 2);
       emissiveCtx.fill();
       emissiveCtx.restore();
     }
@@ -420,26 +508,22 @@ export class StickmanRenderer {
     // Green UNO Glue web on legs.
     if (st.gluedTimer > 0) {
       ctx.save();
-      ctx.strokeStyle = '#48ff94';
-      ctx.fillStyle = 'rgba(32, 212, 108, 0.36)';
-      ctx.lineWidth = 2.6;
       const fy = player.y + player.height * 0.42;
+      ctx.fillStyle = 'rgba(45, 230, 75, 0.58)';
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.ellipse(cx, fy, 22, 7.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.strokeStyle = '#2de64b';
+      ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(cx - 12, fy);
       ctx.lineTo(player.rig.kneeL.x, player.rig.kneeL.y);
       ctx.moveTo(cx + 12, fy);
       ctx.lineTo(player.rig.kneeR.x, player.rig.kneeR.y);
       ctx.stroke();
-      if (emissiveCtx) {
-        emissiveCtx.fillStyle = 'rgba(56, 232, 120, 0.4)';
-        emissiveCtx.beginPath();
-        emissiveCtx.ellipse(cx, fy, 24, 9, 0, 0, Math.PI * 2);
-        emissiveCtx.fill();
-      }
       ctx.restore();
     }
 
@@ -447,9 +531,9 @@ export class StickmanRenderer {
     if (st.frozenTimer > 0) {
       ctx.save();
       ctx.translate(cx, cy - 2);
-      ctx.fillStyle = 'rgba(98, 215, 255, 0.32)';
-      ctx.strokeStyle = '#c8f6ff';
-      ctx.lineWidth = 2.2;
+      ctx.fillStyle = 'rgba(130, 225, 255, 0.42)';
+      ctx.strokeStyle = '#144466';
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(0, -40);
       ctx.lineTo(22, -16);
@@ -460,19 +544,18 @@ export class StickmanRenderer {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Facet ridge lines.
-      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(0, -40);
-      ctx.lineTo(2, 34);
-      ctx.moveTo(-22, -16);
+      ctx.moveTo(0, -39);
+      ctx.lineTo(2, 32);
+      ctx.moveTo(-20, -16);
       ctx.lineTo(2, -4);
-      ctx.lineTo(22, -16);
+      ctx.lineTo(20, -16);
       ctx.stroke();
       if (emissiveCtx) {
-        emissiveCtx.strokeStyle = 'rgba(92, 222, 255, 0.65)';
-        emissiveCtx.lineWidth = 3.5;
+        emissiveCtx.strokeStyle = 'rgba(92, 222, 255, 0.45)';
+        emissiveCtx.lineWidth = 3;
         emissiveCtx.strokeRect(cx - 18, cy - 32, 36, 60);
       }
       ctx.restore();
@@ -486,16 +569,13 @@ export class StickmanRenderer {
         const fx = cx + Math.sin(time * 9 + i * 2.1) * 14;
         const fy = cy + 16 - phase * 48;
         const r = (1 - phase) * 7 + 2;
-        ctx.fillStyle = hexToRgba(i % 2 === 0 ? '#ff6a2b' : '#ffd84f', (1 - phase) * 0.85);
+        ctx.fillStyle = hexToRgba(i % 2 === 0 ? '#ff4e1a' : '#ffe03b', (1 - phase) * 0.92);
+        ctx.strokeStyle = hexToRgba('#1a0a06', (1 - phase) * 0.7);
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.arc(fx, fy, r, 0, Math.PI * 2);
         ctx.fill();
-        if (emissiveCtx) {
-          emissiveCtx.fillStyle = hexToRgba('#ff6a2b', (1 - phase) * 0.65);
-          emissiveCtx.beginPath();
-          emissiveCtx.arc(fx, fy, r * 1.5, 0, Math.PI * 2);
-          emissiveCtx.fill();
-        }
+        ctx.stroke();
       }
       ctx.restore();
     }
@@ -503,33 +583,38 @@ export class StickmanRenderer {
     // Yellow UNO Reverse spinning double arrows above head.
     if (st.reversedTimer > 0) {
       const rx = player.rig.head.x;
-      const ry = player.rig.head.y - 30;
+      const ry = player.rig.head.y - 28;
       ctx.save();
       ctx.translate(rx, ry);
       ctx.rotate(time * 4.5);
-      ctx.strokeStyle = '#ffd93d';
-      ctx.lineWidth = 2.6;
       ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(0, 0, 9.5, 0.2, Math.PI - 0.35);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, 9.5, Math.PI + 0.2, Math.PI * 2 - 0.35);
-      ctx.stroke();
-      // Arrowheads.
-      ctx.fillStyle = '#fff199';
+      for (const pass of [0, 1]) {
+        ctx.strokeStyle = pass === 0 ? OUTLINE : '#ffe600';
+        ctx.lineWidth = pass === 0 ? 5.2 : 2.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9.5, 0.2, Math.PI - 0.35);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, 9.5, Math.PI + 0.2, Math.PI * 2 - 0.35);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#ffe600';
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.moveTo(9.5, 1.5);
-      ctx.lineTo(13, -3.5);
-      ctx.lineTo(6, -3.5);
+      ctx.lineTo(13.5, -4);
+      ctx.lineTo(5.5, -4);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(-9.5, -1.5);
-      ctx.lineTo(-13, 3.5);
-      ctx.lineTo(-6, 3.5);
+      ctx.lineTo(-13.5, 4);
+      ctx.lineTo(-5.5, 4);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -537,12 +622,15 @@ export class StickmanRenderer {
     if (st.pinnedTimer > 0) {
       const py = player.y + player.height * 0.42;
       ctx.save();
-      ctx.strokeStyle = '#ffe078';
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 5;
       ctx.beginPath();
       ctx.ellipse(cx, py, 24, 6.5, 0, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.strokeStyle = '#70d6ff';
+      ctx.strokeStyle = '#ffe03b';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.strokeStyle = '#00b7ff';
       ctx.beginPath();
       ctx.moveTo(cx - 18, py - 12);
       ctx.lineTo(cx + 18, py + 2);
@@ -557,19 +645,18 @@ export class StickmanRenderer {
       const br = 36 + Math.sin(time * 6) * 2;
       ctx.save();
       const bg = ctx.createRadialGradient(cx - 10, cy - 14, 4, cx, cy, br);
-      bg.addColorStop(0, 'rgba(220, 252, 255, 0.12)');
-      bg.addColorStop(0.75, 'rgba(98, 224, 255, 0.22)');
-      bg.addColorStop(1, 'rgba(225, 130, 255, 0.58)');
+      bg.addColorStop(0, 'rgba(255, 255, 255, 0.2)');
+      bg.addColorStop(0.75, 'rgba(110, 224, 255, 0.3)');
+      bg.addColorStop(1, 'rgba(165, 130, 255, 0.56)');
       ctx.fillStyle = bg;
       ctx.beginPath();
       ctx.arc(cx, cy - 4, br, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#d4f7ff';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6;
       ctx.stroke();
-      // Specular highlight arc.
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
       ctx.arc(cx, cy - 4, br * 0.78, Math.PI * 1.12, Math.PI * 1.48);
       ctx.stroke();
@@ -581,83 +668,81 @@ export class StickmanRenderer {
     ctx: CanvasRenderingContext2D,
     emissiveCtx: CanvasRenderingContext2D | null,
     player: PlayerState,
-    rim: string,
+    bodyColor: string,
     time: number,
   ): void {
     const tagX = player.rig.head.x;
-    const tagY = player.rig.head.y - (player.status.reversedTimer > 0 ? 54 : 38);
-    const barW = 46;
-    const barH = 6;
+    const tagY = player.rig.head.y - (player.status.reversedTimer > 0 ? 52 : 34);
+    const barW = 48;
+    const barH = 7;
     const hpFrac = Math.max(0, Math.min(1, player.hp / Math.max(1, player.maxHp)));
     const domainReady = player.domainCharge >= 100;
+    const hpText = `${Math.max(0, Math.ceil(player.hp))}`;
 
-    // Tiny radiant Domain-Ready rune halo pulsing above tag.
+    ctx.save();
+
+    // Classic Supreme Duelist Domain-Ready gold crown/ring pulsing above numeric HP.
     if (domainReady) {
-      const pulse = 0.7 + 0.3 * Math.sin(time * 7 + player.id);
-      ctx.save();
-      ctx.strokeStyle = hexToRgba('#ffe37a', pulse);
-      ctx.lineWidth = 1.8;
+      const pulse = 0.72 + 0.28 * Math.sin(time * 7 + player.id);
+      const cy = tagY - 22;
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(tagX, tagY - 12, 5.5 + pulse * 1.2, 0, Math.PI * 2);
+      ctx.arc(tagX, cy, 5 + pulse * 1.1, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = '#fff9d6';
+      ctx.strokeStyle = '#ffe13b';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.fillStyle = '#fff5a6';
       ctx.beginPath();
-      ctx.arc(tagX, tagY - 12, 2.2, 0, Math.PI * 2);
+      ctx.arc(tagX, cy, 2.1, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
 
       if (emissiveCtx) {
-        emissiveCtx.fillStyle = hexToRgba('#ffd85c', 0.65 * pulse);
+        emissiveCtx.fillStyle = hexToRgba('#ffd85c', 0.6 * pulse);
         emissiveCtx.beginPath();
-        emissiveCtx.arc(tagX, tagY - 12, 10, 0, Math.PI * 2);
+        emissiveCtx.arc(tagX, cy, 9, 0, Math.PI * 2);
         emissiveCtx.fill();
       }
     }
 
-    ctx.save();
-    // Sleek dark-velvet backing pill so label & HP stay crisp over glowing lanterns/moon.
-    const pillW = Math.max(barW + 10, 56);
-    const pillH = 22;
-    const pillX = tagX - pillW * 0.5;
-    const pillY = tagY - 15;
-    ctx.fillStyle = 'rgba(4, 14, 24, 0.72)';
-    ctx.beginPath();
-    ctx.roundRect(pillX, pillY, pillW, pillH + 2, 6);
-    ctx.fill();
-    ctx.strokeStyle = domainReady ? hexToRgba('#ffe37a', 0.65) : hexToRgba(rim, 0.28);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // P1..P4 micro label + numeric HP above bar.
-    ctx.font = '700 10px "JetBrains Mono", monospace';
+    // Bold white numeric HP with crisp 3px dark stroke outline (NO dark pill box!)
+    ctx.font = '800 13px "Fredoka", "Nunito", "Inter", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
-    ctx.fillStyle = 'rgba(2, 8, 14, 0.92)';
-    ctx.fillText(`P${player.id + 1} ${Math.max(0, Math.ceil(player.hp))}`, tagX + 0.8, tagY - 1.5);
-    ctx.fillStyle = rim;
-    ctx.fillText(`P${player.id + 1} ${Math.max(0, Math.ceil(player.hp))}`, tagX, tagY - 2.5);
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = 3.2;
+    ctx.strokeText(hpText, tagX, tagY - 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(hpText, tagX, tagY - 2);
 
-    // HP pill track.
-    ctx.fillStyle = 'rgba(6, 18, 28, 0.92)';
+    // Subtle tiny colored player-identity dot to left of HP number for instant 4P readability.
+    ctx.fillStyle = bodyColor;
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = 1.6;
+    const textHalf = Math.max(9, ctx.measureText(hpText).width * 0.5);
     ctx.beginPath();
-    ctx.roundRect(tagX - barW * 0.5, tagY, barW, barH, 3);
+    ctx.arc(tagX - textHalf - 7, tagY - 8.5, 3.2, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
-    // Dynamic HP fill color (emerald -> amber -> crimson).
-    const fillHex = hpFrac > 0.55 ? '#3ef59f' : hpFrac > 0.28 ? '#ffd257' : '#ff526d';
+    // Classic horizontal green/yellow/red HP bar with crisp 2px #111111 outline.
+    const barX = tagX - barW * 0.5;
+    ctx.fillStyle = '#1e242b';
+    ctx.fillRect(barX, tagY, barW, barH);
+
+    const fillHex = hpFrac > 0.55 ? '#2de64b' : hpFrac > 0.28 ? '#ffe600' : '#ff3b4e';
     if (hpFrac > 0.01) {
       ctx.fillStyle = fillHex;
-      ctx.beginPath();
-      ctx.roundRect(tagX - barW * 0.5 + 1, tagY + 1, (barW - 2) * hpFrac, barH - 2, 2);
-      ctx.fill();
+      ctx.fillRect(barX, tagY, barW * hpFrac, barH);
     }
 
-    // Crisp hairline border in player rim color (gold pulse when Domain ready).
-    ctx.strokeStyle = domainReady ? '#ffe37a' : hexToRgba(rim, 0.72);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(tagX - barW * 0.5, tagY, barW, barH, 3);
-    ctx.stroke();
+    ctx.strokeStyle = domainReady ? '#ffe13b' : '#111111';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(barX, tagY, barW, barH);
+
     ctx.restore();
   }
 }

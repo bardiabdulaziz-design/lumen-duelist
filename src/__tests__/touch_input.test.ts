@@ -118,20 +118,56 @@ describe('JoystickController multi-touch & gesture logic', () => {
     expect(dtOnly.pointerUp(6, 2, 0, 690, 'double_tap').abilityTriggered).toBe(true);
   });
 
-  it('detects jump when dy < -0.58 and mag > 0.65', () => {
+  it('requires holding UP via tick() for jumpHoldTime (0.85s) before jumping, supports repeat air jumps, and decays/resets off UP or on lift', () => {
     const stick = new JoystickController(50, { x: 100, y: 100 });
     stick.pointerDown(1, 100, 100, 0, 'both');
 
-    // Too shallow (dy = -0.4, mag = 0.4)
+    // Too shallow (dy = -0.4, mag = 0.4): never charges
     stick.pointerMove(1, 100, 80);
+    stick.tick(0.5, 0.85);
     expect(stick.getInputSnapshot().jumpHeld).toBe(false);
+    expect(stick.getInputSnapshot().jumpHoldProgress).toBe(0);
     expect(stick.consumeJumpPressed()).toBe(false);
 
-    // Steep upward drag (dy = -0.8, mag = 0.8)
+    // Drag steeply UP (dy = -0.8, mag = 0.8): brief upward aim (0.2s < 0.85s) does NOT jump
     stick.pointerMove(1, 100, 60);
+    stick.tick(0.2, 0.85);
     expect(stick.getInputSnapshot().jumpHeld).toBe(true);
+    expect(stick.getInputSnapshot().jumpHoldProgress).toBeCloseTo(0.2 / 0.85, 3);
+    expect(stick.consumeJumpPressed()).toBe(false);
+
+    // Holding UP through 0.85s triggers jump #1 and resets charge bar
+    stick.tick(0.66, 0.85);
     expect(stick.consumeJumpPressed()).toBe(true);
-    // Edge consumed
+    expect(stick.consumeJumpPressed()).toBe(false); // edge consumed
+    expect(stick.getInputSnapshot().jumpHoldProgress).toBe(0);
+
+    // Continuing to hold UP another 0.85s triggers air jump #2
+    stick.tick(0.4, 0.85);
+    expect(stick.getInputSnapshot().jumpHoldProgress).toBeGreaterThan(0.4);
+    expect(stick.consumeJumpPressed()).toBe(false);
+    stick.tick(0.46, 0.85);
+    expect(stick.consumeJumpPressed()).toBe(true);
+    expect(stick.getInputSnapshot().jumpHoldProgress).toBe(0);
+
+    // Partially charge, then move off UP (sideways right): progress decays cleanly
+    stick.tick(0.5, 0.85);
+    const partial = stick.getInputSnapshot().jumpHoldProgress;
+    expect(partial).toBeGreaterThan(0.5);
+    stick.pointerMove(1, 145, 100);
+    stick.tick(0.1, 0.85);
+    expect(stick.getInputSnapshot().jumpHoldProgress).toBeLessThan(partial);
+    expect(stick.consumeJumpPressed()).toBe(false);
+    stick.tick(0.3, 0.85);
+    expect(stick.getInputSnapshot().jumpHoldProgress).toBe(0);
+
+    // Partially charge, then lift pointer: resets immediately
+    stick.pointerMove(1, 100, 60);
+    stick.tick(0.5, 0.85);
+    expect(stick.getInputSnapshot().jumpHoldProgress).toBeGreaterThan(0.5);
+    stick.pointerUp(1, 100, 60, 2500, 'both');
+    expect(stick.getInputSnapshot().jumpHoldProgress).toBe(0);
+    expect(stick.getInputSnapshot().jumpHeld).toBe(false);
     expect(stick.consumeJumpPressed()).toBe(false);
   });
 });

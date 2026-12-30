@@ -1,5 +1,7 @@
 import {
   ALL_MAP_IDS,
+  DEFAULT_JUMP_HOLD_TIME,
+  DEFAULT_MAX_JUMPS,
   DOMAIN_MAX_CHARGE,
   FIXED_DT,
   MAX_FRAME_DT,
@@ -48,7 +50,7 @@ export interface GameLoopCallbacks extends GameCallbacks {
 }
 
 const COUNTDOWN_DURATION = 1.8;
-const ROUND_OVER_DURATION = 2.0;
+const ROUND_OVER_DURATION = 1.65;
 
 let idCounter = 1;
 function nextEntityId(prefix: string): string {
@@ -90,7 +92,8 @@ function createInitialStatus(weaponId: PlayerState['weaponId']): StatusEffects {
     shieldActive: false,
     kineticCharge: 0,
     flightFuel: 1,
-    jumpsRemaining: weaponId === 'hawkman_mace' ? 3 : 2,
+    jumpsRemaining: weaponId === 'hawkman_mace' ? 4 : DEFAULT_MAX_JUMPS,
+    jumpCooldown: 0,
     unoColor: 'green',
     unoMode: 'normal',
     unoDeckIndex: 0,
@@ -157,7 +160,7 @@ export function createDefaultSettings(): MatchSettings {
 
   return {
     mode: 'ffa',
-    bestOf: 3,
+    bestOf: 0,
     mapId: 'nibel_canopy',
     abilityTriggerMode: 'both',
     leftyMode: false,
@@ -166,6 +169,12 @@ export function createDefaultSettings(): MatchSettings {
     reducedMotion: false,
     showAimArc: true,
     showFps: false,
+    maxHp: PLAYER_MAX_HP,
+    moveSpeedScale: 1.0,
+    jumpHeightScale: 1.0,
+    fallSpeedScale: 1.0,
+    jumpHoldTime: DEFAULT_JUMP_HOLD_TIME,
+    knockbackScale: 1.0,
     slots,
   };
 }
@@ -181,6 +190,7 @@ function resolveMapId(settingMapId: MapId | 'random'): MapId {
 function spawnPlayerFromSlot(
   slot: SlotConfig,
   spawn: Vec2,
+  settings: MatchSettings,
   prevRoundsWon = 0,
   prevKills = 0,
   prevDeaths = 0,
@@ -188,6 +198,7 @@ function spawnPlayerFromSlot(
   prevTaken = 0
 ): PlayerState {
   const facing: 1 | -1 = spawn.x <= WORLD_WIDTH * 0.5 ? 1 : -1;
+  const maxHp = Math.max(20, Math.round(settings.maxHp || PLAYER_MAX_HP));
   const input = createEmptyInput();
   input.aimX = facing;
   input.aimY = 0;
@@ -207,8 +218,8 @@ function spawnPlayerFromSlot(
     vy: 0,
     radius: PLAYER_RADIUS,
     height: PLAYER_HEIGHT,
-    hp: PLAYER_MAX_HP,
-    maxHp: PLAYER_MAX_HP,
+    hp: maxHp,
+    maxHp,
     alive: true,
     grounded: false,
     onPlatformId: null,
@@ -270,6 +281,7 @@ function buildPlayersForMap(
       spawnPlayerFromSlot(
         slot,
         spawn,
+        settings,
         prev?.roundsWon ?? 0,
         prev?.kills ?? 0,
         prev?.deaths ?? 0,
@@ -368,6 +380,7 @@ export class GameLoop {
   }
 
   updateSettings(patch: Partial<MatchSettings>): void {
+    const prevMaxHp = Math.max(20, Math.round(this.state.settings.maxHp || PLAYER_MAX_HP));
     if (patch.slots) {
       this.state.settings.slots = [
         { ...patch.slots[0] },
@@ -394,6 +407,29 @@ export class GameLoop {
         this.state.settings,
         this.state.map.spawnPoints
       );
+    } else if (patch.maxHp !== undefined) {
+      const nextMax = Math.max(20, Math.round(this.state.settings.maxHp || PLAYER_MAX_HP));
+      if (nextMax !== prevMaxHp) {
+        if (
+          this.state.phase === 'playing' ||
+          this.state.phase === 'countdown' ||
+          this.state.phase === 'paused' ||
+          this.state.phase === 'round_over'
+        ) {
+          for (let i = 0; i < this.state.players.length; i++) {
+            const p = this.state.players[i];
+            const ratio = p.maxHp > 0 ? p.hp / p.maxHp : 1;
+            p.maxHp = nextMax;
+            p.hp = p.alive ? Math.max(1, Math.min(nextMax, Math.round(nextMax * ratio))) : 0;
+          }
+        } else if (this.state.phase === 'menu' || this.state.phase === 'setup') {
+          for (let i = 0; i < this.state.players.length; i++) {
+            const p = this.state.players[i];
+            p.maxHp = nextMax;
+            p.hp = nextMax;
+          }
+        }
+      }
     }
     this.callbacks.onStateChange?.(this.state);
   }
@@ -777,6 +813,9 @@ export class GameLoop {
       victim.status.reversedTimer = 0;
       victim.status.pinnedTimer = 0;
       victim.status.bubbledTimer = 0;
+      victim.status.jumpCooldown = 0;
+      victim.status.jumpsRemaining =
+        victim.weaponId === 'hawkman_mace' ? 4 : DEFAULT_MAX_JUMPS;
       victim.rig = createStickmanRig(sp.x, sp.y, victim.facing);
     }
   }
@@ -870,7 +909,7 @@ export class GameLoop {
 
   private advanceFromRoundOver(): void {
     const bestOf = this.state.settings.bestOf;
-    const winsNeeded = bestOf > 0 ? Math.ceil(bestOf / 2) : Infinity;
+    const winsNeeded = Number.isFinite(bestOf) && bestOf > 0 ? Math.ceil(bestOf / 2) : Infinity;
 
     const winner = this.state.players.find((p) => p.roundsWon >= winsNeeded) ?? null;
     if (winner) {

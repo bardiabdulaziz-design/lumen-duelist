@@ -125,6 +125,7 @@ export interface PlayerInputState {
   domainTriggered: boolean;
   cancelAim: boolean;
   dropThrough: boolean;
+  jumpHoldProgress?: number;
 }
 
 export interface StickmanRigState {
@@ -181,6 +182,7 @@ export interface StatusEffects {
   lanternPlatformCooldown: number;
   slowedByTime: boolean;
   slowFactor: number;
+  jumpCooldown?: number;
 }
 
 export interface PlayerState {
@@ -492,6 +494,12 @@ export interface MatchSettings {
   reducedMotion: boolean;
   showAimArc: boolean;
   showFps: boolean;
+  maxHp: number;
+  moveSpeedScale: number;
+  jumpHeightScale: number;
+  fallSpeedScale: number;
+  jumpHoldTime: number;
+  knockbackScale: number;
   slots: [SlotConfig, SlotConfig, SlotConfig, SlotConfig];
 }
 

@@ -1,6 +1,8 @@
-import type { ColorScript, DynamicProp, GameState, HazardZone, Platform } from '../types';
+import type { ColorScript, DynamicProp, GameState, HazardZone, MapId, Platform } from '../types';
 import { hexToRgba } from './colorScripts';
-import { sampleWind } from './windField';
+
+const DARK_OUTLINE = '#1a120b';
+const STEEL_OUTLINE = '#141d26';
 
 function hashString(str: string): number {
   let h = 2166136261;
@@ -11,10 +13,13 @@ function hashString(str: string): number {
   return h >>> 0;
 }
 
-function seeded(seed: number, offset: number): number {
-  const x = Math.sin(seed * 0.001 + offset * 12.9898) * 43758.5453;
-  return x - Math.floor(x);
-}
+const TRUCK_PALETTES = [
+  { cab: '#f5c524', cabShade: '#cf9e0c', trailer: '#b83c2a', trailerShade: '#8c281a', trailerHi: '#d45846' }, // yellow cab / red container
+  { cab: '#d93a2b', cabShade: '#ab2418', trailer: '#4d5661', trailerShade: '#353c45', trailerHi: '#6b7685' }, // red cab / slate container
+  { cab: '#3b7ddd', cabShade: '#265eb3', trailer: '#2a5fa8', trailerShade: '#1b437a', trailerHi: '#4a80cc' }, // blue cab / cobalt container
+  { cab: '#34b84b', cabShade: '#208f34', trailer: '#e09b28', trailerShade: '#b57614', trailerHi: '#f2b850' }, // green cab / amber container
+  { cab: '#d93a2b', cabShade: '#ab2418', trailer: '#2a8578', trailerShade: '#1b5c53', trailerHi: '#44a899' }, // red cab / teal container
+];
 
 export class TerrainRenderer {
   public renderTerrain(
@@ -24,17 +29,18 @@ export class TerrainRenderer {
     script: ColorScript,
     time: number,
   ): void {
-    const storm = state.windMultiplier || 1;
+    const mapId: MapId = state.currentMapId;
+    const isDomain = state.activeDomain !== null;
 
-    // 1. Runic wheel spokes & hub (drawn behind wheel segments).
-    this.drawWheelAssembly(ctx, emissiveCtx, state, script, time);
+    // 1. Metallic octagon chain-cage spokes & hub (drawn behind wheel segments).
+    this.drawWheelAssembly(ctx, emissiveCtx, state, script, isDomain);
 
     // 2. Environmental thermal updraft ribbons.
     for (let i = 0; i < state.props.length; i += 1) {
       const prop = state.props[i];
       if (!prop.active) continue;
       if (prop.kind === 'updraft') {
-        this.drawUpdraft(ctx, emissiveCtx, prop, script, time);
+        this.drawUpdraft(ctx, emissiveCtx, prop, script, time, isDomain);
       }
     }
 
@@ -43,25 +49,16 @@ export class TerrainRenderer {
       const plat = state.platforms[i];
       if (!plat.active) {
         if (plat.kind === 'crumble' && plat.respawnTimer > 0) {
-          this.drawCrumbleGhost(ctx, emissiveCtx, plat);
+          this.drawCrumbleGhost(ctx, plat);
         }
         continue;
       }
-      this.drawPlatform(ctx, emissiveCtx, plat, script, time, storm);
+      this.drawPlatform(ctx, emissiveCtx, plat, mapId, script, time, isDomain);
     }
 
-    // 4. Hanging swinging spirit lanterns.
-    for (let i = 0; i < state.props.length; i += 1) {
-      const prop = state.props[i];
-      if (!prop.active) continue;
-      if (prop.kind === 'lantern') {
-        this.drawLantern(ctx, emissiveCtx, prop, script, time);
-      }
-    }
-
-    // 5. Hazard fluid planes (acid / water / lava / subtle void mist).
+    // 4. Hazard fluid planes (acid / water / lava / subtle void fade).
     for (let i = 0; i < state.hazards.length; i += 1) {
-      this.drawHazard(ctx, emissiveCtx, state.hazards[i], script, time);
+      this.drawHazard(ctx, emissiveCtx, state.hazards[i], script, time, isDomain);
     }
   }
 
@@ -70,7 +67,7 @@ export class TerrainRenderer {
     emissiveCtx: CanvasRenderingContext2D | null,
     state: GameState,
     script: ColorScript,
-    time: number,
+    isDomain: boolean,
   ): void {
     const hub = state.props.find((p) => p.active && p.kind === 'wheel_hub');
     const segments = state.platforms.filter((p) => p.active && p.kind === 'wheel_segment');
@@ -78,37 +75,44 @@ export class TerrainRenderer {
 
     const cx = hub ? hub.x : segments[0].wheelCenterX;
     const cy = hub ? hub.y : segments[0].wheelCenterY;
-    const hubR = hub ? Math.max(28, hub.radius || 44) : 44;
-    const glowHex = hub?.glowColor ?? script.biolumAccent;
+    const hubR = hub ? Math.max(24, Math.min(34, hub.radius || 30)) : 28;
+    const glowHex = script.biolumAccent;
 
-    // Outer subtle orbital ring guiding octagon.
-    const orbitR = segments[0]?.wheelRadius || 215;
     ctx.save();
-    ctx.strokeStyle = hexToRgba(glowHex, 0.16);
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([12, 14]);
-    ctx.beginPath();
-    ctx.arc(cx, cy, orbitR, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
 
-    // Luminous radial spokes connecting hub to every active wheel segment.
+    // Chunky riveted grey steel spokes/chains connecting hub to octagon corners.
     for (let i = 0; i < segments.length; i += 1) {
       const seg = segments[i];
       const sx = seg.x + seg.w * 0.5;
       const sy = seg.y + seg.h * 0.5;
-      const grad = ctx.createLinearGradient(cx, cy, sx, sy);
-      grad.addColorStop(0, hexToRgba(glowHex, 0.65));
-      grad.addColorStop(1, hexToRgba(script.rimLight, 0.28));
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 3.5;
+
+      ctx.strokeStyle = STEEL_OUTLINE;
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(sx, sy);
       ctx.stroke();
 
-      if (emissiveCtx) {
-        emissiveCtx.strokeStyle = hexToRgba(glowHex, 0.36);
+      ctx.strokeStyle = '#6c7c90';
+      ctx.lineWidth = 5.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+
+      // Subtle dashed inner chain ticks along spoke.
+      ctx.strokeStyle = '#394654';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (emissiveCtx && isDomain) {
+        emissiveCtx.strokeStyle = hexToRgba(glowHex, 0.35);
         emissiveCtx.lineWidth = 5;
         emissiveCtx.beginPath();
         emissiveCtx.moveTo(cx, cy);
@@ -117,47 +121,32 @@ export class TerrainRenderer {
       }
     }
 
-    // Runic core hub medallion.
-    const pulse = 0.8 + 0.2 * Math.sin(time * 2.6);
-    const coreGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, hubR);
-    coreGrad.addColorStop(0, '#091526');
-    coreGrad.addColorStop(0.75, '#132845');
-    coreGrad.addColorStop(1, hexToRgba(glowHex, 0.65));
-    ctx.fillStyle = coreGrad;
+    // Riveted steel octagon center hub.
+    ctx.fillStyle = '#7f8fa3';
+    ctx.strokeStyle = STEEL_OUTLINE;
+    ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
     ctx.fill();
-
-    ctx.strokeStyle = hexToRgba(glowHex, 0.85);
-    ctx.lineWidth = 2.8;
     ctx.stroke();
 
-    // Inner rotating rune diamond.
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(time * 0.65);
-    const dr = hubR * 0.48;
-    ctx.strokeStyle = hexToRgba(script.rimLight, 0.9);
-    ctx.lineWidth = 2.2;
+    // Inner dark cap + rivets.
+    ctx.fillStyle = '#394654';
     ctx.beginPath();
-    ctx.moveTo(0, -dr);
-    ctx.lineTo(dr, 0);
-    ctx.lineTo(0, dr);
-    ctx.lineTo(-dr, 0);
-    ctx.closePath();
-    ctx.stroke();
-    ctx.fillStyle = hexToRgba(glowHex, 0.55 * pulse);
+    ctx.arc(cx, cy, hubR * 0.58, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
+    ctx.strokeStyle = '#9db0c4';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
 
-    if (emissiveCtx) {
-      const eg = emissiveCtx.createRadialGradient(cx, cy, 2, cx, cy, hubR * 1.45);
-      eg.addColorStop(0, hexToRgba(glowHex, 0.65 * pulse));
-      eg.addColorStop(1, 'rgba(0,0,0,0)');
-      emissiveCtx.fillStyle = eg;
-      emissiveCtx.beginPath();
-      emissiveCtx.arc(cx, cy, hubR * 1.45, 0, Math.PI * 2);
-      emissiveCtx.fill();
+    for (let r = 0; r < 6; r += 1) {
+      const a = (r / 6) * Math.PI * 2;
+      const rx = cx + Math.cos(a) * (hubR * 0.78);
+      const ry = cy + Math.sin(a) * (hubR * 0.78);
+      ctx.fillStyle = '#394654';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 2.6, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.restore();
@@ -169,6 +158,7 @@ export class TerrainRenderer {
     prop: DynamicProp,
     script: ColorScript,
     time: number,
+    isDomain: boolean,
   ): void {
     const cx = prop.x;
     const leftX = cx - prop.w * 0.5;
@@ -178,25 +168,24 @@ export class TerrainRenderer {
     const col = prop.glowColor ?? script.biolumAccent;
 
     ctx.save();
-    // Subtle translucent column wash.
     const cg = ctx.createLinearGradient(0, baseY, 0, topY);
-    cg.addColorStop(0, hexToRgba(col, 0.22));
-    cg.addColorStop(0.55, hexToRgba(col, 0.08));
-    cg.addColorStop(1, 'rgba(0,0,0,0)');
+    cg.addColorStop(0, hexToRgba(col, 0.28));
+    cg.addColorStop(0.6, hexToRgba('#ffffff', 0.12));
+    cg.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = cg;
     ctx.fillRect(leftX, topY, prop.w, h);
 
-    // Rising sinuous thermal wind ribbons.
+    // Rising crisp white/gold thermal wind ribbons.
     const ribbons = 4;
     for (let i = 0; i < ribbons; i += 1) {
-      const offsetFrac = (time * 1.05 + i * 0.27 + (prop.phase ?? 0)) % 1;
+      const offsetFrac = (time * 1.15 + i * 0.27 + (prop.phase ?? 0)) % 1;
       const ry = baseY - offsetFrac * h;
       const rxBase = cx + Math.sin(time * 2.1 + i * 1.9) * (prop.w * 0.28);
-      const len = 58 + (i % 2) * 26;
-      const alpha = Math.sin(offsetFrac * Math.PI) * 0.65;
+      const len = 56 + (i % 2) * 24;
+      const alpha = Math.sin(offsetFrac * Math.PI) * 0.85;
 
-      ctx.strokeStyle = hexToRgba(col, alpha);
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = hexToRgba(i % 2 === 0 ? '#fff6c2' : col, alpha);
+      ctx.lineWidth = 3.2;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(rxBase, ry);
@@ -210,9 +199,9 @@ export class TerrainRenderer {
       );
       ctx.stroke();
 
-      if (emissiveCtx) {
-        emissiveCtx.strokeStyle = hexToRgba(col, alpha * 0.68);
-        emissiveCtx.lineWidth = 3.6;
+      if (emissiveCtx && isDomain) {
+        emissiveCtx.strokeStyle = hexToRgba(col, alpha * 0.55);
+        emissiveCtx.lineWidth = 4;
         emissiveCtx.beginPath();
         emissiveCtx.moveTo(rxBase, ry);
         emissiveCtx.bezierCurveTo(
@@ -233,257 +222,450 @@ export class TerrainRenderer {
     ctx: CanvasRenderingContext2D,
     emissiveCtx: CanvasRenderingContext2D | null,
     plat: Platform,
+    mapId: MapId,
     script: ColorScript,
     time: number,
-    storm: number,
+    isDomain: boolean,
   ): void {
     const seed = hashString(plat.id);
     switch (plat.kind) {
       case 'ice':
+        // Large ice cliffs on Frostpeak Crossing are warm brown zigzag dirt cliffs topped with crisp snow caps!
+        if (mapId === 'frostpeak_crossing' && plat.h >= 80) {
+          this.drawSnowDirtCliff(ctx, plat, seed);
+        } else {
+          this.drawIceSlab(ctx, plat, time, seed);
+        }
+        break;
       case 'crumble':
-        this.drawIcePlatform(ctx, emissiveCtx, plat, script, time, seed);
+        this.drawIceSlab(ctx, plat, time, seed);
         break;
       case 'raft':
-        this.drawRaftPlatform(ctx, emissiveCtx, plat, script, time);
+        this.drawWoodenCrate(ctx, plat);
         break;
       case 'barge':
-        this.drawBargePlatform(ctx, emissiveCtx, plat, script, time);
+        this.drawSemiTruck(ctx, plat, time, seed);
         break;
       case 'wheel_segment':
-        this.drawWheelSegment(ctx, emissiveCtx, plat, script);
+        this.drawWheelSegment(ctx, emissiveCtx, plat, script, isDomain);
         break;
       case 'construct':
         this.drawConstructPlatform(ctx, emissiveCtx, plat, time);
         break;
       case 'oneway':
-        this.drawOnewayPlatform(ctx, emissiveCtx, plat, script, time, storm, seed);
+        if (mapId === 'nibel_canopy') {
+          this.drawSteelGirder(ctx, plat);
+        } else if (mapId === 'frostpeak_crossing') {
+          this.drawSnowLedge(ctx, plat, seed);
+        } else if (mapId === 'kuros_caldera') {
+          this.drawObsidianLedge(ctx, plat);
+        } else {
+          this.drawGrassLedge(ctx, plat, seed);
+        }
         break;
       default:
-        this.drawSolidCliff(ctx, emissiveCtx, plat, script, time, storm, seed);
+        if (mapId === 'nibel_canopy') {
+          this.drawSteelPillar(ctx, plat);
+        } else if (mapId === 'frostpeak_crossing') {
+          this.drawSnowDirtCliff(ctx, plat, seed);
+        } else if (mapId === 'kuros_caldera') {
+          this.drawObsidianCliff(ctx, plat, seed);
+        } else {
+          this.drawGrassDirtCliff(ctx, plat, seed);
+        }
         break;
     }
   }
 
-  private drawSolidCliff(
-    ctx: CanvasRenderingContext2D,
-    emissiveCtx: CanvasRenderingContext2D | null,
-    plat: Platform,
-    script: ColorScript,
-    time: number,
-    storm: number,
-    seed: number,
-  ): void {
+  // ---------------------------------------------------------
+  // Acid Factory: Crisp Steel/Slate T-Pillars & Girders
+  // ---------------------------------------------------------
+  private drawSteelPillar(ctx: CanvasRenderingContext2D, plat: Platform): void {
     const { x, y, w, h } = plat;
-    const rimHex = plat.rimColor || script.rimLight;
-    const coreHex = plat.color || script.terrainCore;
+    const isTallColumn = h > w * 1.4;
 
     ctx.save();
-    // Sculpted cliff polygon with slightly chiseled craggy bottom.
-    ctx.beginPath();
-    ctx.moveTo(x + 2, y + 6);
-    ctx.quadraticCurveTo(x, y, x + 8, y);
-    ctx.lineTo(x + w - 8, y);
-    ctx.quadraticCurveTo(x + w, y, x + w - 2, y + 6);
-    ctx.lineTo(x + w - 4, y + h * 0.72);
-    const crags = Math.max(3, Math.round(w / 52));
-    for (let i = crags; i >= 0; i -= 1) {
-      const u = i / crags;
-      const cx = x + 6 + u * (w - 12);
-      const drop = i === 0 || i === crags ? 0 : (seeded(seed, i + 7) - 0.15) * Math.min(26, h * 0.42);
-      ctx.lineTo(cx, y + h + drop);
-    }
-    ctx.lineTo(x + 4, y + h * 0.72);
-    ctx.closePath();
+    const bodyGrad = isTallColumn
+      ? ctx.createLinearGradient(x, 0, x + w, 0)
+      : ctx.createLinearGradient(0, y, 0, y + h);
+    bodyGrad.addColorStop(0, '#5b728c');
+    bodyGrad.addColorStop(0.28, '#3c4e63');
+    bodyGrad.addColorStop(0.75, '#344457');
+    bodyGrad.addColorStop(1, '#263445');
 
-    const bodyGrad = ctx.createLinearGradient(0, y, 0, y + h + 16);
-    bodyGrad.addColorStop(0, this.lightenHex(coreHex, 0.16));
-    bodyGrad.addColorStop(0.28, coreHex);
-    bodyGrad.addColorStop(1, '#04090f');
     ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 4);
     ctx.fill();
 
-    // Subtle painterly strata fissures & mineral veins.
+    // Recessed structural steel panel seam.
+    if (w > 120 && h > 60) {
+      ctx.fillStyle = 'rgba(20, 29, 38, 0.24)';
+      ctx.fillRect(x + 14, y + 18, w - 28, h - 32);
+      ctx.strokeStyle = 'rgba(130, 158, 190, 0.28)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 14, y + 18, w - 28, h - 32);
+    }
+
+    // Crisp beveled top highlight lip.
+    ctx.fillStyle = '#6d85a1';
+    ctx.fillRect(x + 2, y + 2, w - 4, Math.min(8, h * 0.22));
+
+    // Metallic rivets along corners & top flange.
+    this.drawRivets(ctx, x, y, w, h, isTallColumn ? 2 : 3);
+
+    ctx.strokeStyle = STEEL_OUTLINE;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 4);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawSteelGirder(ctx: CanvasRenderingContext2D, plat: Platform): void {
+    const { x, y, w, h } = plat;
+    const thick = Math.max(18, Math.min(30, h));
+
+    ctx.save();
+    // Main dark-slate I-beam girder body.
+    const g = ctx.createLinearGradient(0, y, 0, y + thick);
+    g.addColorStop(0, '#627994');
+    g.addColorStop(0.28, '#3c4e63');
+    g.addColorStop(0.8, '#283647');
+    g.addColorStop(1, '#1d2836');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, thick, 4);
+    ctx.fill();
+
+    // Recessed center web channel.
+    if (thick >= 18) {
+      ctx.fillStyle = 'rgba(16, 23, 32, 0.42)';
+      ctx.fillRect(x + 10, y + 6, w - 20, thick - 12);
+    }
+
+    // Rivets at ends and midpoint.
+    ctx.fillStyle = '#8aa1ba';
+    for (const rx of [x + 12, x + w * 0.5, x + w - 12]) {
+      ctx.beginPath();
+      ctx.arc(rx, y + thick * 0.5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Thick crisp outline.
+    ctx.strokeStyle = STEEL_OUTLINE;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, thick, 4);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawRivets(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    cols: number,
+  ): void {
+    ctx.fillStyle = '#202b38';
+    const inset = 12;
+    const stepX = cols > 1 ? (w - inset * 2) / (cols - 1) : 0;
+    for (let i = 0; i < cols; i += 1) {
+      const rx = x + inset + i * stepX;
+      ctx.beginPath();
+      ctx.arc(rx, y + 14, 3, 0, Math.PI * 2);
+      ctx.fill();
+      if (h > 80) {
+        ctx.beginPath();
+        ctx.arc(rx, y + Math.min(h - 14, 56), 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // ---------------------------------------------------------
+  // Warm Cartoon Brown Zigzag Dirt Cliffs + Bright Green Grass Turf
+  // ---------------------------------------------------------
+  private drawGrassDirtCliff(ctx: CanvasRenderingContext2D, plat: Platform, _seed: number): void {
+    const { x, y, w, h } = plat;
+    const capH = Math.min(26, Math.max(18, h * 0.36));
+
+    ctx.save();
+    // Dirt base clipped inside rounded rect.
+    ctx.beginPath();
+    ctx.roundRect(x, y + 4, w, h - 4, 4);
+    ctx.fillStyle = '#613417';
+    ctx.fill();
+
     ctx.save();
     ctx.clip();
-    ctx.strokeStyle = hexToRgba(rimHex, 0.12);
-    ctx.lineWidth = 1.6;
-    const veins = Math.max(2, Math.floor(w / 90));
-    for (let i = 0; i < veins; i += 1) {
-      const vx = x + (i + 0.5) * (w / veins) + (seeded(seed, i + 31) - 0.5) * 28;
-      const vy = y + 10 + seeded(seed, i + 53) * Math.min(22, h * 0.35);
-      ctx.beginPath();
-      ctx.moveTo(vx, vy);
-      ctx.lineTo(vx + (seeded(seed, i + 71) - 0.5) * 32, vy + Math.min(44, h * 0.55));
-      ctx.lineTo(vx + (seeded(seed, i + 97) - 0.5) * 20, vy + Math.min(72, h * 0.85));
-      ctx.stroke();
-
-      // Tiny glowing crystal shard nestled inside dark rock.
-      if (h > 36 && i % 2 === 0) {
-        const pulse = 0.55 + 0.45 * Math.sin(time * 2.0 + seed + i);
-        ctx.fillStyle = hexToRgba(script.biolumAccent, 0.42 * pulse);
-        ctx.beginPath();
-        ctx.moveTo(vx, vy + 10);
-        ctx.lineTo(vx + 3.5, vy + 18);
-        ctx.lineTo(vx, vy + 24);
-        ctx.lineTo(vx - 3.5, vy + 18);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
+    this.drawDirtZigzags(ctx, x, y + capH * 0.65, w, h, '#4a250e');
     ctx.restore();
 
-    // Dark outline bevel for crisp shape separation.
-    ctx.strokeStyle = hexToRgba('#02070d', 0.85);
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Crisp zenith rim highlight along the playable top surface!
-    ctx.strokeStyle = rimHex;
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
+    // Crisp black outline around dirt block.
+    ctx.strokeStyle = DARK_OUTLINE;
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.moveTo(x + 6, y + 1.5);
-    ctx.lineTo(x + w - 6, y + 1.5);
+    ctx.roundRect(x, y + 4, w, h - 4, 4);
     ctx.stroke();
 
-    if (emissiveCtx) {
-      emissiveCtx.strokeStyle = hexToRgba(rimHex, 0.65);
-      emissiveCtx.lineWidth = 4.2;
-      emissiveCtx.lineCap = 'round';
-      emissiveCtx.beginPath();
-      emissiveCtx.moveTo(x + 8, y + 1.5);
-      emissiveCtx.lineTo(x + w - 8, y + 1.5);
-      emissiveCtx.stroke();
-    }
-
-    // Living wind-blown bioluminescent moss & grass blades.
-    this.drawSurfaceMoss(ctx, emissiveCtx, x + 10, y, w - 20, script.biolumAccent, rimHex, time, storm, seed);
-
+    // Chunky wavy bright green grass turf cap overhanging slightly!
+    this.drawWavyGrassCap(ctx, x - 3, y, w + 6, capH);
     ctx.restore();
   }
 
-  private drawOnewayPlatform(
-    ctx: CanvasRenderingContext2D,
-    emissiveCtx: CanvasRenderingContext2D | null,
-    plat: Platform,
-    script: ColorScript,
-    time: number,
-    storm: number,
-    seed: number,
-  ): void {
+  private drawGrassLedge(ctx: CanvasRenderingContext2D, plat: Platform, _seed: number): void {
     const { x, y, w, h } = plat;
-    const rimHex = plat.rimColor || script.rimLight;
-    const coreHex = plat.color || script.terrainCore;
-    const thick = Math.max(14, Math.min(24, h));
+    const thick = Math.max(18, Math.min(26, h));
+    const capH = thick * 0.56;
 
     ctx.save();
-    // Sleek sculpted branch/stone bridge body.
-    ctx.fillStyle = this.lightenHex(coreHex, 0.14);
+    ctx.fillStyle = '#613417';
+    ctx.strokeStyle = DARK_OUTLINE;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(x, y + 4);
-    ctx.quadraticCurveTo(x + 6, y, x + 12, y);
-    ctx.lineTo(x + w - 12, y);
-    ctx.quadraticCurveTo(x + w - 6, y, x + w, y + 4);
-    ctx.quadraticCurveTo(x + w * 0.5, y + thick * 1.45, x, y + 4);
-    ctx.closePath();
+    ctx.roundRect(x, y + 3, w, thick - 3, 5);
     ctx.fill();
-
-    ctx.strokeStyle = hexToRgba('#02070d', 0.72);
-    ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    // Hanging rootlets underneath.
-    const roots = Math.max(2, Math.floor(w / 62));
-    ctx.strokeStyle = hexToRgba(script.midFoliage, 0.7);
-    ctx.lineWidth = 1.8;
-    for (let i = 0; i < roots; i += 1) {
-      const rx = x + 18 + (i + 0.5) * ((w - 36) / roots);
-      const rLen = 14 + seeded(seed, i + 17) * 20;
-      const wind = sampleWind(rx, y + 20, time, storm);
-      ctx.beginPath();
-      ctx.moveTo(rx, y + thick * 0.72);
-      ctx.quadraticCurveTo(rx + wind.x * 6, y + thick + rLen * 0.5, rx + wind.x * 11, y + thick + rLen);
-      ctx.stroke();
-    }
-
-    // Crisp luminous top edge.
-    ctx.strokeStyle = rimHex;
-    ctx.lineWidth = 2.8;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x + 6, y + 1.5);
-    ctx.lineTo(x + w - 6, y + 1.5);
-    ctx.stroke();
-
-    if (emissiveCtx) {
-      emissiveCtx.strokeStyle = hexToRgba(rimHex, 0.58);
-      emissiveCtx.lineWidth = 3.6;
-      emissiveCtx.beginPath();
-      emissiveCtx.moveTo(x + 8, y + 1.5);
-      emissiveCtx.lineTo(x + w - 8, y + 1.5);
-      emissiveCtx.stroke();
-    }
-
-    this.drawSurfaceMoss(ctx, emissiveCtx, x + 12, y, w - 24, script.biolumAccent, rimHex, time, storm, seed + 5);
+    this.drawWavyGrassCap(ctx, x - 2, y, w + 4, capH);
     ctx.restore();
   }
 
-  private drawSurfaceMoss(
+  private drawWavyGrassCap(
     ctx: CanvasRenderingContext2D,
-    emissiveCtx: CanvasRenderingContext2D | null,
-    startX: number,
+    x: number,
     y: number,
-    span: number,
-    accentHex: string,
-    rimHex: string,
-    time: number,
-    storm: number,
-    seed: number,
+    w: number,
+    capH: number,
   ): void {
-    if (span <= 12) return;
-    const step = 11;
-    const count = Math.floor(span / step);
+    const waveStep = 24;
+    const count = Math.max(3, Math.round(w / waveStep));
+    const segW = w / count;
 
-    for (let i = 0; i <= count; i += 1) {
-      const bx = startX + i * step + (seeded(seed, i) - 0.5) * 4;
-      const w = sampleWind(bx, y, time, storm);
-      const bh = 6 + seeded(seed, i + 43) * 9;
-      const tipX = bx + w.x * 7.5 + (seeded(seed, i + 11) - 0.5) * 2;
-      const tipY = y - bh;
-      const isGlowTip = i % 5 === 0;
+    ctx.beginPath();
+    ctx.moveTo(x, y + 4);
+    ctx.quadraticCurveTo(x, y, x + 5, y);
+    ctx.lineTo(x + w - 5, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + 4);
+    ctx.lineTo(x + w, y + capH * 0.78);
+    for (let i = count; i >= 1; i -= 1) {
+      const rx = x + i * segW;
+      const lx = x + (i - 1) * segW;
+      const dip = i % 2 === 0 ? capH * 1.18 : capH * 0.74;
+      ctx.quadraticCurveTo((rx + lx) * 0.5, y + dip, lx, y + capH * 0.78);
+    }
+    ctx.closePath();
 
-      ctx.strokeStyle = isGlowTip ? rimHex : hexToRgba(accentHex, 0.72);
-      ctx.lineWidth = isGlowTip ? 1.8 : 1.3;
-      ctx.lineCap = 'round';
+    ctx.fillStyle = '#6ec81e';
+    ctx.fill();
+
+    // Bright sunny top bevel highlight stripe.
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = '#96e83a';
+    ctx.fillRect(x, y, w, Math.max(5, capH * 0.34));
+    ctx.restore();
+
+    ctx.strokeStyle = DARK_OUTLINE;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
+
+  private drawDirtZigzags(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    startY: number,
+    w: number,
+    h: number,
+    stripeColor: string,
+  ): void {
+    ctx.fillStyle = stripeColor;
+    const bandSpacing = 44;
+    const bandThick = 15;
+    const toothW = 36;
+    const toothH = 18;
+
+    for (let rowY = startY + 14; rowY < startY + h + 30; rowY += bandSpacing) {
       ctx.beginPath();
-      ctx.moveTo(bx, y + 1);
-      ctx.quadraticCurveTo(bx + w.x * 3, y - bh * 0.55, tipX, tipY);
-      ctx.stroke();
-
-      if (isGlowTip) {
-        ctx.fillStyle = rimHex;
-        ctx.beginPath();
-        ctx.arc(tipX, tipY, 1.8, 0, Math.PI * 2);
-        ctx.fill();
-        if (emissiveCtx) {
-          emissiveCtx.fillStyle = hexToRgba(accentHex, 0.6);
-          emissiveCtx.beginPath();
-          emissiveCtx.arc(tipX, tipY, 2.8, 0, Math.PI * 2);
-          emissiveCtx.fill();
-        }
+      let step = 0;
+      for (let rx = x - toothW; rx <= x + w + toothW; rx += toothW) {
+        const yOff = step % 2 === 0 ? 0 : toothH;
+        if (step === 0) ctx.moveTo(rx, rowY + yOff);
+        else ctx.lineTo(rx, rowY + yOff);
+        step += 1;
       }
+      step -= 1;
+      for (let rx = x - toothW + step * toothW; rx >= x - toothW; rx -= toothW) {
+        const yOff = step % 2 === 0 ? 0 : toothH;
+        ctx.lineTo(rx, rowY + yOff + bandThick);
+        step -= 1;
+      }
+      ctx.closePath();
+      ctx.fill();
     }
   }
 
-  private drawIcePlatform(
+  // ---------------------------------------------------------
+  // Winter Ice Bridge: Brown Zigzag Cliffs + Jagged Crisp White Snow Caps
+  // ---------------------------------------------------------
+  private drawSnowDirtCliff(ctx: CanvasRenderingContext2D, plat: Platform, _seed: number): void {
+    const { x, y, w, h } = plat;
+    const capH = Math.min(28, Math.max(20, h * 0.25));
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y + 4, w, h - 4, 3);
+    ctx.fillStyle = '#75401b';
+    ctx.fill();
+
+    ctx.save();
+    ctx.clip();
+    this.drawDirtZigzags(ctx, x, y + capH * 0.7, w, h, '#5c3012');
+    ctx.restore();
+
+    ctx.strokeStyle = DARK_OUTLINE;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.roundRect(x, y + 4, w, h - 4, 3);
+    ctx.stroke();
+
+    // Jagged crisp white snow/icicle cap!
+    this.drawJaggedSnowCap(ctx, x - 3, y, w + 6, capH);
+    ctx.restore();
+  }
+
+  private drawSnowLedge(ctx: CanvasRenderingContext2D, plat: Platform, _seed: number): void {
+    const { x, y, w, h } = plat;
+    const thick = Math.max(18, Math.min(26, h));
+    const capH = thick * 0.58;
+
+    ctx.save();
+    ctx.fillStyle = '#75401b';
+    ctx.strokeStyle = DARK_OUTLINE;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.roundRect(x, y + 3, w, thick - 3, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    this.drawJaggedSnowCap(ctx, x - 2, y, w + 4, capH);
+    ctx.restore();
+  }
+
+  private drawJaggedSnowCap(
     ctx: CanvasRenderingContext2D,
-    emissiveCtx: CanvasRenderingContext2D | null,
+    x: number,
+    y: number,
+    w: number,
+    capH: number,
+  ): void {
+    const step = 18;
+    const teeth = Math.max(4, Math.round(w / step));
+    const tw = w / teeth;
+
+    ctx.beginPath();
+    ctx.moveTo(x, y + 3);
+    ctx.lineTo(x + 4, y);
+    ctx.lineTo(x + w - 4, y);
+    ctx.lineTo(x + w, y + 3);
+    ctx.lineTo(x + w, y + capH * 0.65);
+    for (let i = teeth - 1; i >= 0; i -= 1) {
+      const tipX = x + (i + 0.5) * tw;
+      const baseX = x + i * tw;
+      const depth = i % 2 === 0 ? capH * 1.24 : capH * 0.88;
+      ctx.lineTo(tipX, y + depth);
+      ctx.lineTo(baseX, y + capH * 0.6);
+    }
+    ctx.closePath();
+
+    ctx.fillStyle = '#d9f4ff';
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x, y, w, capH * 0.7);
+    ctx.restore();
+
+    ctx.strokeStyle = DARK_OUTLINE;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+  }
+
+  // ---------------------------------------------------------
+  // Cartoon Volcano Caldera: Bold Obsidian Cliffs + Warm Orange Bevel
+  // ---------------------------------------------------------
+  private drawObsidianCliff(ctx: CanvasRenderingContext2D, plat: Platform, _seed: number): void {
+    const { x, y, w, h } = plat;
+    const capH = Math.min(20, Math.max(14, h * 0.25));
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y + 2, w, h - 2, 4);
+    ctx.fillStyle = '#3d2829';
+    ctx.fill();
+
+    ctx.save();
+    ctx.clip();
+    this.drawDirtZigzags(ctx, x, y + capH, w, h, '#281819');
+    ctx.restore();
+
+    // Warm orange-gold top ledge bevel.
+    ctx.fillStyle = '#ff9248';
+    ctx.beginPath();
+    ctx.roundRect(x - 1, y, w + 2, capH, 3);
+    ctx.fill();
+    ctx.fillStyle = '#ffd066';
+    ctx.fillRect(x + 2, y + 1, w - 4, 4);
+
+    ctx.strokeStyle = '#1a0d0e';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.roundRect(x, y + 2, w, h - 2, 4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(x - 1, y, w + 2, capH, 3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawObsidianLedge(ctx: CanvasRenderingContext2D, plat: Platform): void {
+    const { x, y, w, h } = plat;
+    const thick = Math.max(18, Math.min(26, h));
+
+    ctx.save();
+    ctx.fillStyle = '#3d2829';
+    ctx.beginPath();
+    ctx.roundRect(x, y + 3, w, thick - 3, 4);
+    ctx.fill();
+
+    ctx.fillStyle = '#ff9248';
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, thick * 0.45, 3);
+    ctx.fill();
+    ctx.fillStyle = '#ffd066';
+    ctx.fillRect(x + 3, y + 1, w - 6, 3.5);
+
+    ctx.strokeStyle = '#1a0d0e';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, thick, 4);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------
+  // Pale-Blue Glacial Crumble Slabs (Frostpeak Crossing)
+  // ---------------------------------------------------------
+  private drawIceSlab(
+    ctx: CanvasRenderingContext2D,
     plat: Platform,
-    script: ColorScript,
     time: number,
     seed: number,
   ): void {
-    const shakeX = plat.cracked ? Math.sin(time * 62 + seed) * 2.4 : 0;
+    const shakeX = plat.cracked ? Math.sin(time * 62 + seed) * 2.5 : 0;
     const shakeY = plat.cracked ? Math.cos(time * 54 + seed) * 1.1 : 0;
     const x = plat.x + shakeX;
     const y = plat.y + shakeY;
@@ -491,339 +673,356 @@ export class TerrainRenderer {
 
     ctx.save();
     const grad = ctx.createLinearGradient(0, y, 0, y + h);
-    grad.addColorStop(0, '#5ad6ff');
-    grad.addColorStop(0.28, '#2375a3');
-    grad.addColorStop(1, '#0d2e4c');
+    grad.addColorStop(0, '#f2fbff');
+    grad.addColorStop(0.35, '#d9f6ff');
+    grad.addColorStop(1, '#a5e8ff');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.moveTo(x + 4, y);
-    ctx.lineTo(x + w - 4, y);
-    ctx.lineTo(x + w, y + 7);
-    ctx.lineTo(x + w - 8, y + h);
-    ctx.lineTo(x + 8, y + h);
-    ctx.lineTo(x, y + 7);
-    ctx.closePath();
+    ctx.roundRect(x, y, w, h, 3);
     ctx.fill();
 
-    // Inner specular diagonal crystal facets.
+    // Diagonal specular ice gleam stripes.
     ctx.save();
     ctx.clip();
-    ctx.fillStyle = 'rgba(220, 252, 255, 0.16)';
-    for (let i = 0; i < 3; i += 1) {
-      const fx = x + w * (0.14 + i * 0.3);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+    for (let i = 0; i < 2; i += 1) {
+      const fx = x + w * (0.2 + i * 0.44);
       ctx.beginPath();
       ctx.moveTo(fx, y);
-      ctx.lineTo(fx + 22, y);
+      ctx.lineTo(fx + 14, y);
       ctx.lineTo(fx - 4, y + h);
-      ctx.lineTo(fx - 18, y + h);
+      ctx.lineTo(fx - 14, y + h);
       ctx.closePath();
       ctx.fill();
     }
 
-    // Cracked luminous fractures (strong warning glow when crumbling!).
-    if (plat.kind === 'crumble' || plat.cracked) {
-      const fracHex = plat.cracked ? '#ffbe66' : '#aef8ff';
-      const fracAlpha = plat.cracked ? 0.95 : 0.45;
-      ctx.strokeStyle = hexToRgba(fracHex, fracAlpha);
-      ctx.lineWidth = plat.cracked ? 2.4 : 1.4;
+    // Crisp zig-zag crack lines when crumbling!
+    if (plat.cracked) {
       const midX = x + w * 0.5;
+      ctx.strokeStyle = '#183a54';
+      ctx.lineWidth = 2.6;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(midX - w * 0.18, y);
-      ctx.lineTo(midX - 6, y + h * 0.45);
-      ctx.lineTo(midX + 8, y + h * 0.65);
-      ctx.lineTo(midX + w * 0.16, y + h);
-      ctx.moveTo(midX - 6, y + h * 0.45);
-      ctx.lineTo(midX - w * 0.25, y + h * 0.78);
+      ctx.moveTo(midX - w * 0.16, y);
+      ctx.lineTo(midX - 5, y + h * 0.45);
+      ctx.lineTo(midX + 9, y + h * 0.65);
+      ctx.lineTo(midX + w * 0.14, y + h);
+      ctx.moveTo(midX - 5, y + h * 0.45);
+      ctx.lineTo(midX - w * 0.24, y + h * 0.85);
+      ctx.moveTo(midX + w * 0.22, y);
+      ctx.lineTo(midX + w * 0.12, y + h * 0.52);
       ctx.stroke();
-
-      if (emissiveCtx && plat.cracked) {
-        emissiveCtx.strokeStyle = hexToRgba(fracHex, 0.85);
-        emissiveCtx.lineWidth = 3.5;
-        emissiveCtx.beginPath();
-        emissiveCtx.moveTo(midX - w * 0.18, y);
-        emissiveCtx.lineTo(midX - 6, y + h * 0.45);
-        emissiveCtx.lineTo(midX + 8, y + h * 0.65);
-        emissiveCtx.lineTo(midX + w * 0.16, y + h);
-        emissiveCtx.moveTo(midX - 6, y + h * 0.45);
-        emissiveCtx.lineTo(midX - w * 0.25, y + h * 0.78);
-        emissiveCtx.stroke();
-      }
     }
     ctx.restore();
 
-    // Bright icy zenith top edge.
-    const topCol = plat.cracked ? '#ffe099' : script.rimLight;
-    ctx.strokeStyle = topCol;
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = plat.cracked ? '#2a1f16' : '#1b3d59';
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(x + 4, y + 1.5);
-    ctx.lineTo(x + w - 4, y + 1.5);
+    ctx.roundRect(x, y, w, h, 3);
     ctx.stroke();
-
-    if (emissiveCtx) {
-      emissiveCtx.strokeStyle = hexToRgba(topCol, plat.cracked ? 0.9 : 0.52);
-      emissiveCtx.lineWidth = 4;
-      emissiveCtx.beginPath();
-      emissiveCtx.moveTo(x + 4, y + 1.5);
-      emissiveCtx.lineTo(x + w - 4, y + 1.5);
-      emissiveCtx.stroke();
-    }
     ctx.restore();
   }
 
-  private drawCrumbleGhost(
-    ctx: CanvasRenderingContext2D,
-    emissiveCtx: CanvasRenderingContext2D | null,
-    plat: Platform,
-  ): void {
+  private drawCrumbleGhost(ctx: CanvasRenderingContext2D, plat: Platform): void {
     const progress = 1 - Math.max(0, Math.min(1, plat.respawnTimer / 5.0));
-    const alpha = 0.16 + progress * 0.36;
+    const alpha = 0.28 + progress * 0.45;
     ctx.save();
-    ctx.strokeStyle = hexToRgba('#9ef7ff', alpha);
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = hexToRgba('#1b3d59', alpha);
+    ctx.lineWidth = 2;
     ctx.setLineDash([7, 7]);
     ctx.strokeRect(plat.x + 2, plat.y + 2, plat.w - 4, plat.h - 4);
     ctx.setLineDash([]);
-    // Top fill bar indicating respawn completion.
-    ctx.fillStyle = hexToRgba('#9ef7ff', 0.25 + progress * 0.35);
-    ctx.fillRect(plat.x + 4, plat.y + 1, (plat.w - 8) * progress, 3);
-    if (emissiveCtx && progress > 0.72) {
-      emissiveCtx.strokeStyle = hexToRgba('#7ef9ff', (progress - 0.72) * 1.8);
-      emissiveCtx.lineWidth = 2;
-      emissiveCtx.strokeRect(plat.x + 2, plat.y + 2, plat.w - 4, plat.h - 4);
-    }
+    // Top respawn progress bar.
+    ctx.fillStyle = hexToRgba('#a5e8ff', 0.55 + progress * 0.4);
+    ctx.fillRect(plat.x + 3, plat.y + 2, (plat.w - 6) * progress, 4);
     ctx.restore();
   }
 
-  private drawRaftPlatform(
-    ctx: CanvasRenderingContext2D,
-    emissiveCtx: CanvasRenderingContext2D | null,
-    plat: Platform,
-    script: ColorScript,
-    time: number,
-  ): void {
+  // ---------------------------------------------------------
+  // Iconic Chunky Wooden Crates (Moonlit Lagoon Rafts)
+  // ---------------------------------------------------------
+  private drawWoodenCrate(ctx: CanvasRenderingContext2D, plat: Platform): void {
     const cx = plat.x + plat.w * 0.5;
     const cy = plat.y + plat.h * 0.5;
+    const hw = plat.w * 0.5;
+    const hh = plat.h * 0.5;
+    const frame = Math.min(10, Math.min(plat.w, plat.h) * 0.2);
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(plat.tiltAngle || plat.angle || 0);
 
-    const hw = plat.w * 0.5;
-    const hh = plat.h * 0.5;
-
-    // Lantern post mounted on one edge of raft.
-    const postX = hw - 14;
-    ctx.strokeStyle = '#3a2a24';
-    ctx.lineWidth = 3.5;
+    // Outer warm tan bevel frame.
+    ctx.fillStyle = '#9c6430';
     ctx.beginPath();
-    ctx.moveTo(postX, -hh);
-    ctx.lineTo(postX, -hh - 30);
-    ctx.lineTo(postX - 9, -hh - 30);
-    ctx.stroke();
-
-    const lanternSwing = Math.sin(time * 2.4 + cx * 0.02) * 2.5;
-    const lx = postX - 9 + lanternSwing;
-    const ly = -hh - 21;
-    ctx.fillStyle = '#ffe59c';
-    ctx.beginPath();
-    ctx.arc(lx, ly, 5.2, 0, Math.PI * 2);
+    ctx.roundRect(-hw, -hh, plat.w, plat.h, 3);
     ctx.fill();
-    if (emissiveCtx) {
-      emissiveCtx.save();
-      emissiveCtx.translate(cx, cy);
-      emissiveCtx.rotate(plat.tiltAngle || plat.angle || 0);
-      const lg = emissiveCtx.createRadialGradient(lx, ly, 1, lx, ly, 24);
-      lg.addColorStop(0, 'rgba(255, 224, 128, 0.92)');
-      lg.addColorStop(1, 'rgba(255, 190, 80, 0)');
-      emissiveCtx.fillStyle = lg;
-      emissiveCtx.beginPath();
-      emissiveCtx.arc(lx, ly, 24, 0, Math.PI * 2);
-      emissiveCtx.fill();
-      emissiveCtx.restore();
+
+    // Recessed dark wood square interior.
+    ctx.fillStyle = '#73441b';
+    ctx.fillRect(-hw + frame, -hh + frame, plat.w - frame * 2, plat.h - frame * 2);
+
+    // Top tan bevel highlight.
+    ctx.fillStyle = '#b87d44';
+    ctx.fillRect(-hw + 2, -hh + 2, plat.w - 4, 4);
+
+    // Inner raised square plank + diagonal brace (matching Supreme Duelist crates!).
+    const inW = plat.w - frame * 2 - 6;
+    const inH = plat.h - frame * 2 - 6;
+    if (inW > 12 && inH > 12) {
+      ctx.fillStyle = '#8d5726';
+      ctx.fillRect(-inW * 0.5, -inH * 0.5, inW, inH);
+      ctx.strokeStyle = '#522f12';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-inW * 0.5, -inH * 0.5, inW, inH);
+      // Subtle diagonal brace line.
+      ctx.strokeStyle = '#a86f38';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-inW * 0.45, inH * 0.42);
+      ctx.lineTo(inW * 0.45, -inH * 0.42);
+      ctx.stroke();
     }
 
-    // Spirit-wood plank crate body.
-    const woodGrad = ctx.createLinearGradient(0, -hh, 0, hh);
-    woodGrad.addColorStop(0, '#5a3d2e');
-    woodGrad.addColorStop(0.5, '#3b261d');
-    woodGrad.addColorStop(1, '#1e1310');
-    ctx.fillStyle = woodGrad;
-    ctx.beginPath();
-    ctx.roundRect(-hw, -hh, plat.w, plat.h, 6);
-    ctx.fill();
+    // Inner & outer crisp dark outlines.
+    ctx.strokeStyle = '#47280e';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-hw + frame, -hh + frame, plat.w - frame * 2, plat.h - frame * 2);
 
-    // Horizontal & vertical plank seams.
-    ctx.strokeStyle = 'rgba(10, 6, 4, 0.65)';
-    ctx.lineWidth = 1.6;
-    ctx.strokeRect(-hw + 3, -hh + 3, plat.w - 6, plat.h - 6);
+    ctx.strokeStyle = DARK_OUTLINE;
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.moveTo(-hw + 4, 0);
-    ctx.lineTo(hw - 4, 0);
-    ctx.moveTo(-hw * 0.45, -hh + 3);
-    ctx.lineTo(-hw * 0.45, hh - 3);
-    ctx.moveTo(hw * 0.45, -hh + 3);
-    ctx.lineTo(hw * 0.45, hh - 3);
+    ctx.roundRect(-hw, -hh, plat.w, plat.h, 3);
     ctx.stroke();
-
-    // Rope lashings.
-    ctx.strokeStyle = '#9e805a';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(-hw + 14, -hh);
-    ctx.lineTo(-hw + 14, hh);
-    ctx.moveTo(hw - 14, -hh);
-    ctx.lineTo(hw - 14, hh);
-    ctx.stroke();
-
-    // Moonlight top rim edge.
-    ctx.strokeStyle = hexToRgba(script.rimLight, 0.72);
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(-hw + 6, -hh + 1.5);
-    ctx.lineTo(hw - 6, -hh + 1.5);
-    ctx.stroke();
-
     ctx.restore();
   }
 
-  private drawBargePlatform(
+  // ---------------------------------------------------------
+  // Colorful Cartoon Highway Semi-Trucks (Skybridge Caravan Barges)
+  // ---------------------------------------------------------
+  private drawSemiTruck(
     ctx: CanvasRenderingContext2D,
-    emissiveCtx: CanvasRenderingContext2D | null,
     plat: Platform,
-    script: ColorScript,
     time: number,
+    seed: number,
   ): void {
     const { x, y, w, h } = plat;
-    const pulse = 0.72 + 0.28 * Math.sin(time * 9 + x * 0.03);
-    const thrusterCol = '#58eaff';
+    const pal = TRUCK_PALETTES[seed % TRUCK_PALETTES.length];
+    const facingLeft = (plat.vx || -1) <= 0;
+    const outline = '#14181e';
 
     ctx.save();
-    // Anti-gravity thruster plumes underneath barge.
-    for (const frac of [0.22, 0.78]) {
-      const tx = x + w * frac;
-      const ty = y + h;
-      const plumeH = (22 + pulse * 14);
-      const pg = ctx.createLinearGradient(tx, ty, tx, ty + plumeH);
-      pg.addColorStop(0, hexToRgba(thrusterCol, 0.85));
-      pg.addColorStop(0.5, hexToRgba(script.biolumAccent, 0.35));
-      pg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = pg;
-      ctx.beginPath();
-      ctx.moveTo(tx - 16, ty);
-      ctx.lineTo(tx + 16, ty);
-      ctx.lineTo(tx + 4, ty + plumeH);
-      ctx.lineTo(tx - 4, ty + plumeH);
-      ctx.closePath();
-      ctx.fill();
-
-      if (emissiveCtx) {
-        emissiveCtx.fillStyle = hexToRgba(thrusterCol, 0.72);
-        emissiveCtx.beginPath();
-        emissiveCtx.ellipse(tx, ty + 6, 18, 8, 0, 0, Math.PI * 2);
-        emissiveCtx.fill();
-      }
+    if (!facingLeft) {
+      ctx.translate(x + w * 0.5, 0);
+      ctx.scale(-1, 1);
+      ctx.translate(-(x + w * 0.5), 0);
     }
 
-    // Sleek sculpted obsidian sky-barge hull with pointed prow/stern.
-    const hullGrad = ctx.createLinearGradient(0, y, 0, y + h);
-    hullGrad.addColorStop(0, '#273652');
-    hullGrad.addColorStop(0.45, '#131d33');
-    hullGrad.addColorStop(1, '#080e1c');
-    ctx.fillStyle = hullGrad;
+    const cabW = 46;
+    const gap = 4;
+    const trailerX = x + cabW + gap;
+    const trailerW = w - cabW - gap;
+    const chassisY = y + h - 8;
+    const wheelY = chassisY + 8;
+    const wheelR = 11.5;
+
+    // Dark connecting chassis rail underneath cab & trailer.
+    ctx.fillStyle = '#252b33';
+    ctx.fillRect(x + 4, chassisY, w - 8, 8);
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 4, chassisY, w - 8, 8);
+
+    // Exhaust pipe stack behind cab.
+    ctx.fillStyle = '#7e8996';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.8;
+    ctx.fillRect(x + cabW - 2, y + 6, 5, chassisY - (y + 6));
+    ctx.strokeRect(x + cabW - 2, y + 6, 5, chassisY - (y + 6));
+
+    // Corrugated cargo trailer container (top sits EXACTLY at plat.y collision surface!).
+    ctx.fillStyle = pal.trailer;
     ctx.beginPath();
-    ctx.moveTo(x - 10, y + 4);
-    ctx.lineTo(x + 10, y);
-    ctx.lineTo(x + w - 10, y);
-    ctx.lineTo(x + w + 10, y + 4);
-    ctx.lineTo(x + w - 10, y + h);
-    ctx.lineTo(x + 10, y + h);
+    ctx.roundRect(trailerX, y, trailerW, chassisY - y, 3);
+    ctx.fill();
+
+    // Vertical corrugated container ribs.
+    ctx.save();
+    ctx.clip();
+    const ribStep = 13;
+    for (let rx = trailerX + 8; rx < trailerX + trailerW - 4; rx += ribStep) {
+      ctx.fillStyle = pal.trailerShade;
+      ctx.fillRect(rx, y + 5, 4, chassisY - y - 10);
+      ctx.fillStyle = pal.trailerHi;
+      ctx.fillRect(rx + 4, y + 5, 2.5, chassisY - y - 10);
+    }
+    // Top container roof highlight bar.
+    ctx.fillStyle = pal.trailerHi;
+    ctx.fillRect(trailerX, y, trailerW, 5);
+    // Bottom steel trim bar.
+    ctx.fillStyle = pal.trailerShade;
+    ctx.fillRect(trailerX, chassisY - 5, trailerW, 5);
+    ctx.restore();
+
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(trailerX, y, trailerW, chassisY - y, 3);
+    ctx.stroke();
+
+    // Truck cab on left front (driving left).
+    const cabTopY = y + 4;
+    const cabH = chassisY - cabTopY;
+    ctx.fillStyle = pal.cab;
+    ctx.beginPath();
+    ctx.moveTo(x + 8, cabTopY);
+    ctx.lineTo(x + cabW, cabTopY);
+    ctx.lineTo(x + cabW, cabTopY + cabH);
+    ctx.lineTo(x, cabTopY + cabH);
+    ctx.lineTo(x, cabTopY + cabH * 0.44);
+    ctx.lineTo(x + 6, cabTopY + 6);
     ctx.closePath();
     ctx.fill();
 
-    // Glowing deck trim & rune strips.
-    ctx.strokeStyle = hexToRgba(script.rimLight, 0.9);
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(x + 8, y + 1.5);
-    ctx.lineTo(x + w - 8, y + 1.5);
+    // Subtle cab door shade.
+    ctx.fillStyle = pal.cabShade;
+    ctx.fillRect(x + 4, chassisY - 7, cabW - 6, 7);
+
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    ctx.strokeStyle = hexToRgba(script.biolumAccent, 0.7);
+    // Pale-blue windshield with crisp diagonal white shine.
+    ctx.fillStyle = '#bfe6ff';
+    ctx.beginPath();
+    ctx.moveTo(x + 9, cabTopY + 5);
+    ctx.lineTo(x + 25, cabTopY + 5);
+    ctx.lineTo(x + 25, cabTopY + 18);
+    ctx.lineTo(x + 5, cabTopY + 18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(x + 18, y + h * 0.56);
-    ctx.lineTo(x + w - 18, y + h * 0.56);
+    ctx.moveTo(x + 12, cabTopY + 16);
+    ctx.lineTo(x + 19, cabTopY + 7);
     ctx.stroke();
 
-    if (emissiveCtx) {
-      emissiveCtx.strokeStyle = hexToRgba(script.biolumAccent, 0.65);
-      emissiveCtx.lineWidth = 3;
-      emissiveCtx.beginPath();
-      emissiveCtx.moveTo(x + 14, y + 1.5);
-      emissiveCtx.lineTo(x + w - 14, y + 1.5);
-      emissiveCtx.moveTo(x + 22, y + h * 0.56);
-      emissiveCtx.lineTo(x + w - 22, y + h * 0.56);
-      emissiveCtx.stroke();
+    // Front bumper & glowing yellow headlight.
+    ctx.fillStyle = '#737d8a';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.8;
+    ctx.fillRect(x - 3, chassisY - 1, 10, 7);
+    ctx.strokeRect(x - 3, chassisY - 1, 10, 7);
+
+    ctx.fillStyle = '#fff399';
+    ctx.fillRect(x, chassisY - 10, 5, 6);
+    ctx.strokeRect(x, chassisY - 10, 5, 6);
+
+    // Spinning black rubber wheels with grey metallic rims!
+    const wheelOffsets = [x + 24, trailerX + 28, trailerX + trailerW - 28, trailerX + trailerW - 56];
+    const spin = -time * 12;
+    for (const wx of wheelOffsets) {
+      ctx.fillStyle = '#181c22';
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(wx, wheelY, wheelR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#9aa6b5';
+      ctx.beginPath();
+      ctx.arc(wx, wheelY, wheelR * 0.54, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating spoke cross for wheel motion feel.
+      ctx.save();
+      ctx.translate(wx, wheelY);
+      ctx.rotate(spin);
+      ctx.strokeStyle = '#3b434d';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-4, 0);
+      ctx.lineTo(4, 0);
+      ctx.moveTo(0, -4);
+      ctx.lineTo(0, 4);
+      ctx.stroke();
+      ctx.restore();
     }
 
     ctx.restore();
   }
 
+  // ---------------------------------------------------------
+  // Spinning Cage: Chunky Riveted Grey Metallic Octagon Bars
+  // ---------------------------------------------------------
   private drawWheelSegment(
     ctx: CanvasRenderingContext2D,
     emissiveCtx: CanvasRenderingContext2D | null,
     plat: Platform,
     script: ColorScript,
+    isDomain: boolean,
   ): void {
     const cx = plat.x + plat.w * 0.5;
     const cy = plat.y + plat.h * 0.5;
     const hw = plat.w * 0.5;
     const hh = plat.h * 0.5;
-    const rim = plat.rimColor || script.rimLight;
-    const rune = script.biolumAccent;
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(plat.angle || 0);
 
+    // Metallic grey cage bar.
     const g = ctx.createLinearGradient(0, -hh, 0, hh);
-    g.addColorStop(0, '#22365c');
-    g.addColorStop(0.5, '#111b33');
-    g.addColorStop(1, '#090e1c');
+    g.addColorStop(0, '#a3b3c7');
+    g.addColorStop(0.38, '#7f8fa3');
+    g.addColorStop(1, '#526173');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.roundRect(-hw, -hh, plat.w, plat.h, 6);
+    ctx.roundRect(-hw, -hh, plat.w, plat.h, 4);
     ctx.fill();
 
-    // Glowing runic glyph stripe across segment body.
-    ctx.strokeStyle = hexToRgba(rune, 0.68);
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-hw + 14, 0);
-    ctx.lineTo(hw - 14, 0);
-    ctx.stroke();
+    // Recessed chain-link window slots along the bar.
+    const slots = 4;
+    const slotSpan = plat.w - 38;
+    const slotW = slotSpan / slots - 10;
+    ctx.fillStyle = '#394654';
+    for (let i = 0; i < slots; i += 1) {
+      const sx = -hw + 19 + i * (slotSpan / slots) + 5;
+      ctx.beginPath();
+      ctx.roundRect(sx, -hh + 6, slotW, plat.h - 12, 2);
+      ctx.fill();
+    }
 
-    // Crisp rim outline.
-    ctx.strokeStyle = hexToRgba(rim, 0.9);
+    // End riveted metallic brackets.
+    for (const side of [-1, 1]) {
+      const bx = side === -1 ? -hw : hw - 14;
+      ctx.fillStyle = '#394654';
+      ctx.fillRect(bx, -hh, 14, plat.h);
+      ctx.fillStyle = '#b4c4d6';
+      ctx.beginPath();
+      ctx.arc(bx + 7, 0, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = STEEL_OUTLINE;
     ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(-hw + 6, -hh + 1.5);
-    ctx.lineTo(hw - 6, -hh + 1.5);
+    ctx.roundRect(-hw, -hh, plat.w, plat.h, 4);
     ctx.stroke();
 
-    if (emissiveCtx) {
+    if (emissiveCtx && isDomain) {
       emissiveCtx.save();
       emissiveCtx.translate(cx, cy);
       emissiveCtx.rotate(plat.angle || 0);
-      emissiveCtx.strokeStyle = hexToRgba(rune, 0.55);
-      emissiveCtx.lineWidth = 3.2;
-      emissiveCtx.beginPath();
-      emissiveCtx.moveTo(-hw + 10, -hh + 1.5);
-      emissiveCtx.lineTo(hw - 10, -hh + 1.5);
-      emissiveCtx.moveTo(-hw + 14, 0);
-      emissiveCtx.lineTo(hw - 14, 0);
-      emissiveCtx.stroke();
+      emissiveCtx.strokeStyle = hexToRgba(script.biolumAccent, 0.42);
+      emissiveCtx.lineWidth = 3;
+      emissiveCtx.strokeRect(-hw + 4, -hh + 2, plat.w - 8, plat.h - 4);
       emissiveCtx.restore();
     }
 
@@ -838,19 +1037,18 @@ export class TerrainRenderer {
   ): void {
     const fade = plat.maxTtl > 0 ? Math.min(1, plat.ttl / Math.min(1.0, plat.maxTtl * 0.25)) : 1;
     const { x, y, w, h } = plat;
-    const col = plat.color || '#22f08a';
-    const rim = plat.rimColor || '#99ffd0';
+    const col = plat.color || '#2de64b';
+    const rim = plat.rimColor || '#a6ffb4';
 
     ctx.save();
-    ctx.globalAlpha = Math.max(0.15, fade);
-    ctx.fillStyle = hexToRgba(col, 0.34);
+    ctx.globalAlpha = Math.max(0.18, fade);
+    ctx.fillStyle = hexToRgba(col, 0.56);
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, 5);
     ctx.fill();
 
-    // Subtle hard-light hexagonal grid lines.
-    ctx.strokeStyle = hexToRgba(rim, 0.38);
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = hexToRgba(rim, 0.65);
+    ctx.lineWidth = 1.4;
     for (let gx = x + 16; gx < x + w - 8; gx += 20) {
       ctx.beginPath();
       ctx.moveTo(gx, y + 2);
@@ -858,16 +1056,16 @@ export class TerrainRenderer {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = rim;
-    ctx.lineWidth = 2.6 + Math.sin(time * 8) * 0.35;
+    ctx.strokeStyle = '#0d1117';
+    ctx.lineWidth = 2.6 + Math.sin(time * 8) * 0.2;
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, 5);
     ctx.stroke();
 
     if (emissiveCtx) {
       emissiveCtx.save();
-      emissiveCtx.globalAlpha = Math.max(0.15, fade * 0.85);
-      emissiveCtx.fillStyle = hexToRgba(col, 0.42);
+      emissiveCtx.globalAlpha = Math.max(0.15, fade * 0.48);
+      emissiveCtx.fillStyle = hexToRgba(col, 0.4);
       emissiveCtx.beginPath();
       emissiveCtx.roundRect(x - 2, y - 2, w + 4, h + 4, 6);
       emissiveCtx.fill();
@@ -876,186 +1074,295 @@ export class TerrainRenderer {
     ctx.restore();
   }
 
-  private drawLantern(
-    ctx: CanvasRenderingContext2D,
-    emissiveCtx: CanvasRenderingContext2D | null,
-    prop: DynamicProp,
-    script: ColorScript,
-    time: number,
-  ): void {
-    const swing = prop.angle || Math.sin(time * 1.8 + (prop.phase ?? prop.x * 0.01)) * 0.14;
-    const cordLen = prop.h > 10 ? prop.h : 54;
-    const col = prop.glowColor ?? prop.color ?? '#ffd978';
-
-    ctx.save();
-    ctx.translate(prop.x, prop.y);
-    ctx.rotate(swing);
-
-    // Cord/chain from ceiling anchor.
-    ctx.strokeStyle = hexToRgba(script.rimLight, 0.36);
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(0, cordLen);
-    ctx.stroke();
-
-    // Lantern cap & base.
-    const r = Math.max(7, prop.radius || 9);
-    ctx.fillStyle = '#182433';
-    ctx.beginPath();
-    ctx.moveTo(-r, cordLen + 2);
-    ctx.lineTo(r, cordLen + 2);
-    ctx.lineTo(r * 0.55, cordLen - 4);
-    ctx.lineTo(-r * 0.55, cordLen - 4);
-    ctx.closePath();
-    ctx.fill();
-
-    // Glowing lantern glass core.
-    const lg = ctx.createRadialGradient(0, cordLen + r * 0.9, 1, 0, cordLen + r * 0.9, r * 1.15);
-    lg.addColorStop(0, '#fffce6');
-    lg.addColorStop(0.55, col);
-    lg.addColorStop(1, hexToRgba(col, 0.15));
-    ctx.fillStyle = lg;
-    ctx.beginPath();
-    ctx.arc(0, cordLen + r * 0.9, r * 0.92, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
-
-    if (emissiveCtx) {
-      const worldX = prop.x - Math.sin(swing) * (cordLen + r * 0.9);
-      const worldY = prop.y + Math.cos(swing) * (cordLen + r * 0.9);
-      const eg = emissiveCtx.createRadialGradient(worldX, worldY, 2, worldX, worldY, r * 4.4);
-      eg.addColorStop(0, hexToRgba(col, 0.72));
-      eg.addColorStop(0.45, hexToRgba(col, 0.24));
-      eg.addColorStop(1, 'rgba(0,0,0,0)');
-      emissiveCtx.fillStyle = eg;
-      emissiveCtx.beginPath();
-      emissiveCtx.arc(worldX, worldY, r * 4.4, 0, Math.PI * 2);
-      emissiveCtx.fill();
-    }
-  }
-
+  // ---------------------------------------------------------
+  // Vibrant Cartoon Hazards: Acid Ooze, Ocean Waves, Molten Lava
+  // ---------------------------------------------------------
   private drawHazard(
     ctx: CanvasRenderingContext2D,
     emissiveCtx: CanvasRenderingContext2D | null,
     hz: HazardZone,
     script: ColorScript,
     time: number,
+    isDomain: boolean,
   ): void {
     if (hz.type === 'void') {
-      // Subtle abyssal horizon mist so void reads as a dramatic deep chasm.
-      const g = ctx.createLinearGradient(0, hz.y - 80, 0, hz.y + hz.h);
-      g.addColorStop(0, 'rgba(0,0,0,0)');
-      g.addColorStop(1, hexToRgba(script.skyTop, 0.72));
-      ctx.fillStyle = g;
-      ctx.fillRect(hz.x - 200, hz.y - 80, hz.w + 400, hz.h + 140);
+      if (isDomain) {
+        const g = ctx.createLinearGradient(0, hz.y - 80, 0, hz.y + hz.h);
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(1, hexToRgba(script.skyTop, 0.68));
+        ctx.fillStyle = g;
+        ctx.fillRect(hz.x - 200, hz.y - 80, hz.w + 400, hz.h + 140);
+      }
       return;
     }
 
     const phase = hz.wavePhase ?? time * 2.2;
-    const baseHex =
-      hz.color ||
-      (hz.type === 'acid' ? '#13b868' : hz.type === 'lava' ? '#d93818' : '#0f8db8');
-    const glowHex =
-      hz.glowColor ||
-      (hz.type === 'acid' ? '#6aff98' : hz.type === 'lava' ? '#ffae3b' : '#6ef0ff');
-
     const pad = 260;
     const startX = hz.x - pad;
     const endX = hz.x + hz.w + pad;
-    const step = 28;
-    const amp = hz.type === 'water' ? 8.5 : hz.type === 'lava' ? 5.2 : 6.2;
+    const step = 22;
 
-    const waveY = (wx: number) =>
+    if (hz.type === 'acid') {
+      this.drawAcidHazard(ctx, emissiveCtx, hz, startX, endX, step, phase, time, isDomain);
+    } else if (hz.type === 'water') {
+      this.drawWaterHazard(ctx, emissiveCtx, hz, startX, endX, step, phase, time, isDomain);
+    } else {
+      this.drawLavaHazard(ctx, emissiveCtx, hz, startX, endX, step, phase, time, isDomain);
+    }
+  }
+
+  private drawAcidHazard(
+    ctx: CanvasRenderingContext2D,
+    emissiveCtx: CanvasRenderingContext2D | null,
+    hz: HazardZone,
+    startX: number,
+    endX: number,
+    step: number,
+    phase: number,
+    time: number,
+    isDomain: boolean,
+  ): void {
+    const waveY = (wx: number, off = 0, amp = 7.5) =>
       hz.y +
+      off +
       Math.sin(wx * 0.015 + phase * 1.15) * amp +
-      Math.cos(wx * 0.032 - phase * 1.8) * (amp * 0.45);
+      Math.cos(wx * 0.028 - phase * 1.55) * (amp * 0.35);
 
     ctx.save();
-    // Main fluid body.
+    // Vibrant lime-green outer ooze crest ribbon.
     ctx.beginPath();
-    ctx.moveTo(startX, hz.y + hz.h + 220);
-    for (let wx = startX; wx <= endX; wx += step) {
-      ctx.lineTo(wx, waveY(wx));
-    }
-    ctx.lineTo(endX, hz.y + hz.h + 220);
+    ctx.moveTo(startX, hz.y + hz.h + 240);
+    for (let wx = startX; wx <= endX; wx += step) ctx.lineTo(wx, waveY(wx, -6, 9));
+    ctx.lineTo(endX, hz.y + hz.h + 240);
     ctx.closePath();
-
-    const fg = ctx.createLinearGradient(0, hz.y - 10, 0, hz.y + hz.h + 120);
-    fg.addColorStop(0, hexToRgba(glowHex, hz.type === 'water' ? 0.52 : 0.72));
-    fg.addColorStop(0.28, hexToRgba(baseHex, hz.type === 'water' ? 0.68 : 0.88));
-    fg.addColorStop(1, '#040a12');
-    ctx.fillStyle = fg;
+    ctx.fillStyle = '#5ee610';
     ctx.fill();
 
-    // Subsurface bubbles / caustics ribbons.
+    // Inner thick wavy bright neon-green acid ribbon (Supreme Duelist layered slime waves!).
+    ctx.beginPath();
+    ctx.moveTo(startX, hz.y + hz.h + 240);
+    for (let wx = startX; wx <= endX; wx += step) {
+      const y =
+        hz.y +
+        10 +
+        Math.sin(wx * 0.019 - phase * 1.3) * 8 +
+        Math.cos(wx * 0.036 + phase * 1.8) * 3;
+      ctx.lineTo(wx, y);
+    }
+    ctx.lineTo(endX, hz.y + hz.h + 240);
+    ctx.closePath();
+    const bodyGrad = ctx.createLinearGradient(0, hz.y, 0, hz.y + hz.h + 120);
+    bodyGrad.addColorStop(0, '#2ee61c');
+    bodyGrad.addColorStop(0.55, '#19cf12');
+    bodyGrad.addColorStop(1, '#10a30a');
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+
+    // Bubbling bright lime highlight blobs inside acid.
     ctx.save();
     ctx.clip();
-    for (let i = 0; i < 16; i += 1) {
-      const bx = hz.x + ((i * 113 + time * 16) % Math.max(200, hz.w));
-      const cycle = ((time * (0.45 + (i % 4) * 0.14) + i * 0.37) % 1);
-      const by = hz.y + 85 - cycle * 88;
-      const br = hz.type === 'water' ? 14 + (i % 3) * 8 : 4 + (i % 4) * 2.5;
-      if (hz.type === 'water') {
-        ctx.strokeStyle = hexToRgba('#b8faff', (1 - cycle) * 0.24);
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.ellipse(bx, by, br, br * 0.32, 0, 0, Math.PI * 2);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = hexToRgba(glowHex, (1 - cycle) * 0.65);
-        ctx.beginPath();
-        ctx.arc(bx, by, br, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    for (let i = 0; i < 14; i += 1) {
+      const bx = hz.x + ((i * 127 + time * 14) % Math.max(200, hz.w));
+      const cycle = (time * (0.4 + (i % 3) * 0.14) + i * 0.31) % 1;
+      const by = hz.y + 72 - cycle * 66;
+      const br = 5 + (i % 4) * 3.2;
+      ctx.fillStyle = hexToRgba('#91ff2e', (1 - cycle) * 0.85);
+      ctx.beginPath();
+      ctx.ellipse(bx, by, br * 1.3, br * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
 
-    // Glowing foam / molten wave crest line.
-    ctx.strokeStyle = hexToRgba(hz.type === 'water' ? '#e8ffff' : glowHex, 0.92);
-    ctx.lineWidth = hz.type === 'water' ? 3.4 : 4.2;
+    // Crisp dark green outer lip behind the unbroken bright lime wavy crest ribbon.
     ctx.beginPath();
     for (let wx = startX; wx <= endX; wx += step) {
-      const wy = waveY(wx);
+      const wy = waveY(wx, -6, 9);
+      if (wx === startX) ctx.moveTo(wx, wy);
+      else ctx.lineTo(wx, wy);
+    }
+    ctx.strokeStyle = '#1b6e0d';
+    ctx.lineWidth = 7.5;
+    ctx.stroke();
+    ctx.strokeStyle = '#91ff2e';
+    ctx.lineWidth = 4.2;
+    ctx.stroke();
+
+    if (emissiveCtx && isDomain) {
+      emissiveCtx.strokeStyle = hexToRgba('#7aff24', 0.55);
+      emissiveCtx.lineWidth = 9;
+      emissiveCtx.beginPath();
+      for (let wx = startX; wx <= endX; wx += step) {
+        const wy = waveY(wx, -6, 9);
+        if (wx === startX) emissiveCtx.moveTo(wx, wy);
+        else emissiveCtx.lineTo(wx, wy);
+      }
+      emissiveCtx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawWaterHazard(
+    ctx: CanvasRenderingContext2D,
+    emissiveCtx: CanvasRenderingContext2D | null,
+    hz: HazardZone,
+    startX: number,
+    endX: number,
+    step: number,
+    phase: number,
+    _time: number,
+    isDomain: boolean,
+  ): void {
+    const waveY = (wx: number, off = 0, amp = 9, speedMul = 1) =>
+      hz.y +
+      off +
+      Math.sin(wx * 0.017 + phase * 1.25 * speedMul) * amp +
+      Math.cos(wx * 0.031 - phase * 1.4) * (amp * 0.25);
+
+    ctx.save();
+
+    // Outer white foam cap wave body!
+    ctx.beginPath();
+    ctx.moveTo(startX, hz.y + hz.h + 240);
+    for (let wx = startX; wx <= endX; wx += step) ctx.lineTo(wx, waveY(wx, -5, 10, 1));
+    ctx.lineTo(endX, hz.y + hz.h + 240);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+
+    // Light blue mid wave band (#4aa8ff)
+    ctx.beginPath();
+    ctx.moveTo(startX, hz.y + hz.h + 240);
+    for (let wx = startX; wx <= endX; wx += step) ctx.lineTo(wx, waveY(wx, 6, 9, 1.08));
+    ctx.lineTo(endX, hz.y + hz.h + 240);
+    ctx.closePath();
+    ctx.fillStyle = '#4aa8ff';
+    ctx.fill();
+
+    // Deep vivid blue ocean body (#1c75e8)
+    ctx.beginPath();
+    ctx.moveTo(startX, hz.y + hz.h + 240);
+    for (let wx = startX; wx <= endX; wx += step) ctx.lineTo(wx, waveY(wx, 22, 8, -0.9));
+    ctx.lineTo(endX, hz.y + hz.h + 240);
+    ctx.closePath();
+    const oceanGrad = ctx.createLinearGradient(0, hz.y + 18, 0, hz.y + hz.h + 120);
+    oceanGrad.addColorStop(0, '#1c75e8');
+    oceanGrad.addColorStop(1, '#1054b8');
+    ctx.fillStyle = oceanGrad;
+    ctx.fill();
+
+    // Bold secondary white swoosh accents inside mid water.
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let wx = startX; wx <= endX; wx += 140) {
+      const sy = waveY(wx, 34, 7, 0.8);
+      ctx.moveTo(wx, sy);
+      ctx.quadraticCurveTo(wx + 32, sy - 6, wx + 64, sy + 2);
+    }
+    ctx.stroke();
+
+    // Crisp outline on top foam wave edge.
+    ctx.strokeStyle = '#1652a3';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let wx = startX; wx <= endX; wx += step) {
+      const wy = waveY(wx, -5, 10, 1);
       if (wx === startX) ctx.moveTo(wx, wy);
       else ctx.lineTo(wx, wy);
     }
     ctx.stroke();
 
-    // Emissive fluid glow ribbon sent directly into BloomPipeline!
-    if (emissiveCtx) {
-      emissiveCtx.save();
-      emissiveCtx.strokeStyle = hexToRgba(glowHex, hz.type === 'water' ? 0.52 : 0.85);
-      emissiveCtx.lineWidth = hz.type === 'water' ? 7 : 11;
+    if (emissiveCtx && isDomain) {
+      emissiveCtx.strokeStyle = hexToRgba('#8ceeff', 0.42);
+      emissiveCtx.lineWidth = 6;
       emissiveCtx.beginPath();
       for (let wx = startX; wx <= endX; wx += step) {
-        const wy = waveY(wx);
+        const wy = waveY(wx, -5, 10, 1);
         if (wx === startX) emissiveCtx.moveTo(wx, wy);
         else emissiveCtx.lineTo(wx, wy);
       }
       emissiveCtx.stroke();
-
-      const band = emissiveCtx.createLinearGradient(0, hz.y - 26, 0, hz.y + 42);
-      band.addColorStop(0, 'rgba(0,0,0,0)');
-      band.addColorStop(0.5, hexToRgba(glowHex, hz.type === 'water' ? 0.16 : 0.28));
-      band.addColorStop(1, 'rgba(0,0,0,0)');
-      emissiveCtx.fillStyle = band;
-      emissiveCtx.fillRect(startX, hz.y - 26, endX - startX, 68);
-      emissiveCtx.restore();
     }
-
     ctx.restore();
   }
 
-  private lightenHex(hex: string, amount: number): string {
-    const clean = hex.replace('#', '');
-    const normalized = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
-    const n = Number.parseInt(normalized, 16);
-    if (Number.isNaN(n)) return '#183042';
-    const r = Math.min(255, Math.round(((n >> 16) & 255) + 255 * amount));
-    const g = Math.min(255, Math.round(((n >> 8) & 255) + 255 * amount));
-    const b = Math.min(255, Math.round((n & 255) + 255 * amount));
-    return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+  private drawLavaHazard(
+    ctx: CanvasRenderingContext2D,
+    emissiveCtx: CanvasRenderingContext2D | null,
+    hz: HazardZone,
+    startX: number,
+    endX: number,
+    step: number,
+    phase: number,
+    time: number,
+    isDomain: boolean,
+  ): void {
+    const waveY = (wx: number, off = 0, amp = 7) =>
+      hz.y +
+      off +
+      Math.sin(wx * 0.015 + phase * 1.1) * amp +
+      Math.cos(wx * 0.03 - phase * 1.5) * (amp * 0.35);
+
+    ctx.save();
+    // Golden molten crest band.
+    ctx.beginPath();
+    ctx.moveTo(startX, hz.y + hz.h + 240);
+    for (let wx = startX; wx <= endX; wx += step) ctx.lineTo(wx, waveY(wx, -5, 7.5));
+    ctx.lineTo(endX, hz.y + hz.h + 240);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd038';
+    ctx.fill();
+
+    // Bright orange-red molten lava body.
+    ctx.beginPath();
+    ctx.moveTo(startX, hz.y + hz.h + 240);
+    for (let wx = startX; wx <= endX; wx += step) ctx.lineTo(wx, waveY(wx, 9, 6.5));
+    ctx.lineTo(endX, hz.y + hz.h + 240);
+    ctx.closePath();
+    const lg = ctx.createLinearGradient(0, hz.y + 6, 0, hz.y + hz.h + 120);
+    lg.addColorStop(0, '#ff6218');
+    lg.addColorStop(0.55, '#ff4818');
+    lg.addColorStop(1, '#c92808');
+    ctx.fillStyle = lg;
+    ctx.fill();
+
+    // Bubbling magma orbs.
+    ctx.save();
+    ctx.clip();
+    for (let i = 0; i < 12; i += 1) {
+      const bx = hz.x + ((i * 137 + time * 12) % Math.max(200, hz.w));
+      const cycle = (time * (0.42 + (i % 4) * 0.12) + i * 0.37) % 1;
+      const by = hz.y + 68 - cycle * 64;
+      const br = 4.5 + (i % 4) * 2.8;
+      ctx.fillStyle = hexToRgba('#ffd038', (1 - cycle) * 0.85);
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = '#731808';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let wx = startX; wx <= endX; wx += step) {
+      const wy = waveY(wx, -5, 7.5);
+      if (wx === startX) ctx.moveTo(wx, wy);
+      else ctx.lineTo(wx, wy);
+    }
+    ctx.stroke();
+
+    if (emissiveCtx && isDomain) {
+      emissiveCtx.strokeStyle = hexToRgba('#ff8822', 0.65);
+      emissiveCtx.lineWidth = 10;
+      emissiveCtx.beginPath();
+      for (let wx = startX; wx <= endX; wx += step) {
+        const wy = waveY(wx, -5, 7.5);
+        if (wx === startX) emissiveCtx.moveTo(wx, wy);
+        else emissiveCtx.lineTo(wx, wy);
+      }
+      emissiveCtx.stroke();
+    }
+    ctx.restore();
   }
 }

@@ -1,14 +1,18 @@
 import {
   COYOTE_TIME,
+  DEFAULT_MAX_JUMPS,
   DOMAIN_DMG_DEALT_RATE,
   DOMAIN_DMG_TAKEN_RATE,
   DOMAIN_KO_BONUS,
   DOMAIN_MAX_CHARGE,
-  GRAVITY,
+  GRAVITY_FALL,
+  GRAVITY_RISE,
   HIT_INVULN_TIME,
+  JUMP_COOLDOWN_SEC,
   MAX_FRAME_DT,
   PLAYER_MOVE_SPEED,
   PLAYER_JUMP_SPEED,
+  TERMINAL_FALL_VELOCITY,
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from '../constants';
@@ -29,7 +33,6 @@ const BURN_TICK_INTERVAL = 0.45;
 const BURN_DAMAGE = 4;
 const JUMP_BUFFER_WINDOW = 0.13;
 const DROP_THROUGH_WINDOW = 0.22;
-const TERMINAL_VELOCITY = 1120;
 
 function clamp(v: number, min: number, max: number): number {
   if (!Number.isFinite(v)) return min;
@@ -73,10 +76,11 @@ export function applyDamage(
     return false;
   }
 
-  const kbScale =
+  const userKbScale = clamp(finiteOr(state.settings.knockbackScale ?? 1, 1), 0.25, 3.0);
+  const statusKbScale =
     target.status.gluedTimer > 0 || target.status.pinnedTimer > 0 ? 0.35 : 1.0;
-  const kbX = finiteOr(knockbackX, 0) * kbScale;
-  const kbY = finiteOr(knockbackY, 0) * kbScale;
+  const kbX = finiteOr(knockbackX, 0) * statusKbScale * userKbScale;
+  const kbY = finiteOr(knockbackY, 0) * statusKbScale * userKbScale;
 
   if (dmg === 0) {
     // Pure knockback impulse (e.g., sonic push)
@@ -252,30 +256,6 @@ function resolveWheelSegmentCollision(
   return false;
 }
 
-function applySoftPlayerSeparation(player: PlayerState, state: GameState, effDt: number): void {
-  const minDist = player.radius * 1.9;
-  for (let i = 0; i < state.players.length; i++) {
-    const other = state.players[i];
-    if (other.id === player.id || !other.alive) continue;
-    // Skip separation if either is bubbled or grappling rapidly
-    if (player.status.bubbledTimer > 0 && other.status.bubbledTimer > 0) continue;
-
-    const dx = player.x - other.x;
-    const dy = (player.y - other.y) * 0.52; // Tall capsule bias
-    const dist = Math.hypot(dx, dy);
-    if (dist < minDist) {
-      const nx = dist > 0.001 ? dx / dist : player.id < other.id ? -1 : 1;
-      const overlap = minDist - dist;
-      const push = overlap * 0.28;
-      player.x += nx * push;
-      other.x -= nx * push;
-      const impulse = overlap * 3.8 * Math.min(1, effDt * 60) * 0.5;
-      player.vx = clamp(player.vx + nx * impulse, -1400, 1400);
-      other.vx = clamp(other.vx - nx * impulse, -1400, 1400);
-    }
-  }
-}
-
 export function stepPlayerPhysics(
   player: PlayerState,
   state: GameState,
@@ -296,6 +276,7 @@ export function stepPlayerPhysics(
   player.coyoteTimer = Math.max(0, player.coyoteTimer - safeDt);
   player.jumpBufferTimer = Math.max(0, player.jumpBufferTimer - safeDt);
   player.dropThroughTimer = Math.max(0, player.dropThroughTimer - safeDt);
+  st.jumpCooldown = Math.max(0, (st.jumpCooldown ?? 0) - safeDt);
 
   st.invulnTimer = Math.max(0, st.invulnTimer - safeDt);
   st.gluedTimer = Math.max(0, st.gluedTimer - safeDt);
@@ -439,10 +420,11 @@ export function stepPlayerPhysics(
       player.onPlatformId = null;
     }
   } else {
+    const moveSpeedScale = clamp(finiteOr(state.settings.moveSpeedScale ?? 1.0, 1.0), 0.25, 3.0);
     const agilityBonus = swimAgility && inFloodedArena ? 1.25 : 1.0;
-    const maxSpeed = PLAYER_MOVE_SPEED * speedMult * agilityBonus;
-    const accel = player.grounded ? (onIce ? 780 : 3200) : 2150;
-    const decel = player.grounded ? (onIce ? 260 : 2800) : 880;
+    const maxSpeed = PLAYER_MOVE_SPEED * moveSpeedScale * speedMult * agilityBonus;
+    const accel = player.grounded ? (onIce ? 820 : 3600) : 2550;
+    const decel = player.grounded ? (onIce ? 280 : 2100) : 420;
 
     if (Math.abs(moveX) > 0.05) {
       const targetVx = moveX * maxSpeed;
@@ -460,8 +442,12 @@ export function stepPlayerPhysics(
     }
   }
 
-  // Jumps (ground/coyote + double jump / Hawkman triple jump / infinite Domain jumps)
-  const maxJumps = player.weaponId === 'hawkman_mace' ? 3 : 2;
+  // Live jump & gravity tuning multipliers
+  const jumpHeightScale = clamp(finiteOr(state.settings.jumpHeightScale ?? 1.0, 1.0), 0.25, 3.0);
+  const fallScale = clamp(finiteOr(state.settings.fallSpeedScale ?? 1.0, 1.0), 0.25, 3.0);
+
+  // Triple jump (1 ground + 2 air jumps; Hawkman gets 4 total; infinite in Hawkman Domain)
+  const maxJumps = player.weaponId === 'hawkman_mace' ? 4 : DEFAULT_MAX_JUMPS;
   const canJumpStatus =
     st.frozenTimer <= 0 &&
     st.gluedTimer <= 0 &&
@@ -469,15 +455,16 @@ export function stepPlayerPhysics(
     st.bubbledTimer <= 0 &&
     st.grappleTimer <= 0;
 
-  if (player.jumpBufferTimer > 0 && canJumpStatus) {
+  if (player.jumpBufferTimer > 0 && canJumpStatus && (st.jumpCooldown ?? 0) <= 0) {
     if (player.grounded || player.coyoteTimer > 0) {
       const jumpBoost = dom?.weaponId === 'hawkman_mace' ? 1.08 : 1.0;
-      player.vy = -PLAYER_JUMP_SPEED * jumpBoost;
+      player.vy = -PLAYER_JUMP_SPEED * jumpHeightScale * jumpBoost;
       player.grounded = false;
       player.onPlatformId = null;
       player.coyoteTimer = 0;
       player.jumpBufferTimer = 0;
       st.jumpsRemaining = maxJumps - 1;
+      st.jumpCooldown = infiniteJumps ? 0.16 : JUMP_COOLDOWN_SEC;
       triggerSquash(player.rig, 0.78, 1.26);
       emitSound({ type: 'jump', x: player.x, volume: 0.7 });
       state.spawnParticlesCallback?.(
@@ -488,10 +475,16 @@ export function stepPlayerPhysics(
         player.color
       );
     } else if (infiniteJumps || st.jumpsRemaining > 0) {
-      player.vy = -PLAYER_JUMP_SPEED * (player.weaponId === 'hawkman_mace' ? 0.96 : 0.92);
+      const airJumpRatio = infiniteJumps
+        ? 0.9
+        : st.jumpsRemaining >= maxJumps - 1
+          ? 0.9
+          : 0.82;
+      player.vy = -PLAYER_JUMP_SPEED * jumpHeightScale * airJumpRatio;
       if (!infiniteJumps) {
         st.jumpsRemaining = Math.max(0, st.jumpsRemaining - 1);
       }
+      st.jumpCooldown = infiniteJumps ? 0.16 : JUMP_COOLDOWN_SEC;
       player.jumpBufferTimer = 0;
       triggerSquash(player.rig, 0.75, 1.28);
       emitSound({ type: 'double_jump', x: player.x, volume: 0.78 });
@@ -516,17 +509,18 @@ export function stepPlayerPhysics(
   // Weapon-specific aerial mechanics
   if (player.weaponId === 'iron_man_repulsors') {
     const infiniteFuel = isCaster && dom?.weaponId === 'iron_man_repulsors';
-    const wantHover = player.input.jumpHeld || player.input.moveY < -0.45;
+    st.flightFuel = clamp(finiteOr(st.flightFuel, 1), 0, 1);
+    const wantHover = player.input.jumpHeld || player.input.moveY < -0.52;
     const hovering =
       !player.grounded &&
       wantHover &&
       (st.flightFuel > 0 || infiniteFuel) &&
       canJumpStatus;
     if (hovering) {
-      const thrust = GRAVITY * gravMult + 980;
+      const thrust = GRAVITY_RISE * gravMult * fallScale + 980;
       player.vy = Math.max(-440, player.vy - thrust * effDt);
       if (!infiniteFuel) {
-        st.flightFuel = Math.max(0, st.flightFuel - safeDt * 0.55);
+        st.flightFuel = clamp(st.flightFuel - safeDt * 0.55, 0, 1);
       } else {
         st.flightFuel = 1.0;
       }
@@ -547,9 +541,9 @@ export function stepPlayerPhysics(
         );
       }
     } else if (player.grounded) {
-      st.flightFuel = Math.min(1, st.flightFuel + safeDt * 0.9);
+      st.flightFuel = clamp(st.flightFuel + safeDt * 0.9, 0, 1);
     } else {
-      st.flightFuel = Math.min(1, st.flightFuel + safeDt * 0.08);
+      st.flightFuel = clamp(st.flightFuel + safeDt * 0.08, 0, 1);
     }
   } else if (player.weaponId === 'hawkman_mace') {
     if (!player.grounded && player.input.jumpHeld && player.vy > 0 && canJumpStatus) {
@@ -558,7 +552,7 @@ export function stepPlayerPhysics(
     }
   }
 
-  // Vertical forces: bubble float, pinned lock, swim lift, or standard gravity
+  // Vertical forces: bubble float, pinned lock, swim lift, or asymmetric gravity
   if (st.bubbledTimer > 0) {
     const floatTarget = -165 + Math.sin(state.time * 4 + player.id) * 28;
     player.vy += (floatTarget - player.vy) * Math.min(1, effDt * 5);
@@ -571,26 +565,13 @@ export function stepPlayerPhysics(
     if (player.input.jumpHeld) {
       player.vy = Math.max(-390, player.vy - 1850 * effDt);
     } else {
-      player.vy += GRAVITY * 0.35 * effDt;
+      player.vy += GRAVITY_FALL * 0.35 * effDt;
       player.vy = Math.min(player.vy, 280);
     }
   } else {
-    player.vy += GRAVITY * gravMult * effDt;
-    const activeIronHover =
-      player.weaponId === 'iron_man_repulsors' &&
-      !player.grounded &&
-      (player.input.jumpHeld || player.input.moveY < -0.45) &&
-      (st.flightFuel > 0 || (isCaster && dom?.weaponId === 'iron_man_repulsors'));
-    if (
-      !player.input.jumpHeld &&
-      !activeIronHover &&
-      player.vy < -240 &&
-      st.grappleTimer <= 0 &&
-      st.bubbledTimer <= 0
-    ) {
-      player.vy *= Math.pow(0.86, effDt * 60);
-    }
-    player.vy = Math.min(player.vy, TERMINAL_VELOCITY);
+    const gravRate = player.vy < 0 ? GRAVITY_RISE : GRAVITY_FALL;
+    player.vy += gravRate * gravMult * fallScale * effDt;
+    player.vy = Math.min(player.vy, TERMINAL_FALL_VELOCITY * Math.max(0.5, fallScale));
   }
 
   // Environmental dynamic props (updraft lift, spear_barrier containment)
@@ -807,9 +788,6 @@ export function stepPlayerPhysics(
   } else if (wasGrounded) {
     player.coyoteTimer = COYOTE_TIME;
   }
-
-  // Soft player-vs-player body separation
-  applySoftPlayerSeparation(player, state, effDt);
 
   // Hazard zones (acid, water, lava)
   for (let i = 0; i < state.hazards.length; i++) {

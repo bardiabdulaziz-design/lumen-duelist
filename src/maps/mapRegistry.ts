@@ -66,30 +66,6 @@ function makeProp(
   };
 }
 
-function makeLantern(
-  id: string,
-  x: number,
-  y: number,
-  cordLength: number,
-  glowColor: string,
-  phase: number,
-  color = '#1b2b38'
-): DynamicProp {
-  return makeProp({
-    id,
-    kind: 'lantern',
-    x,
-    y,
-    w: 22,
-    h: cordLength,
-    radius: 13,
-    angle: Math.sin(phase) * 0.12,
-    color,
-    glowColor,
-    phase,
-  });
-}
-
 function makeHazard(partial: HazardZone): HazardZone {
   return {
     wavePhase: 0,
@@ -102,97 +78,97 @@ function makeDecor(partial: MapDecorItem): MapDecorItem {
 }
 
 const NIBEL_COLOR_SCRIPT: ColorScript = {
-  skyTop: '#04121e',
-  skyHorizon: '#123e4f',
-  farSilhouette: '#082534',
-  midFoliage: '#0d3e44',
-  terrainCore: '#0a1b26',
-  rimLight: '#4ef2d2',
-  biolumAccent: '#4aff9d',
-  hazardGlow: '#3cff7a',
-  hazeColor: '#195460',
-  rayColor: '#8dffea',
-  ambientTint: 'rgba(14, 62, 74, 0.14)',
+  skyTop: '#088851',
+  skyHorizon: '#14b86d',
+  farSilhouette: '#0b9a5c',
+  midFoliage: '#0ea362',
+  terrainCore: '#3a4b60',
+  rimLight: '#7b92ab',
+  biolumAccent: '#7aff24',
+  hazardGlow: '#2ee61c',
+  hazeColor: '#26c97a',
+  rayColor: '#baffcf',
+  ambientTint: '#088851',
 };
 
 const LAGOON_COLOR_SCRIPT: ColorScript = {
-  skyTop: '#041024',
-  skyHorizon: '#114d6e',
-  farSilhouette: '#07223d',
-  midFoliage: '#0e4058',
-  terrainCore: '#0c1c2e',
-  rimLight: '#6ee9ff',
-  biolumAccent: '#3ef5d4',
-  hazardGlow: '#29e2ff',
-  hazeColor: '#165e7e',
-  rayColor: '#9af5ff',
-  ambientTint: 'rgba(18, 72, 102, 0.14)',
+  skyTop: '#5679dd',
+  skyHorizon: '#90b0f8',
+  farSilhouette: '#6d8fe8',
+  midFoliage: '#789cf0',
+  terrainCore: '#613417',
+  rimLight: '#6cc41e',
+  biolumAccent: '#58b8ff',
+  hazardGlow: '#1a75e8',
+  hazeColor: '#a8c3fc',
+  rayColor: '#e8f2ff',
+  ambientTint: '#5679dd',
 };
 
 const ASTRAL_COLOR_SCRIPT: ColorScript = {
-  skyTop: '#050c22',
-  skyHorizon: '#1f2e5e',
-  farSilhouette: '#0e193b',
-  midFoliage: '#182b52',
-  terrainCore: '#0c1429',
-  rimLight: '#8cf0ff',
-  biolumAccent: '#ffd86b',
-  hazardGlow: '#6aaeff',
-  hazeColor: '#253970',
-  rayColor: '#b3e7ff',
-  ambientTint: 'rgba(30, 46, 98, 0.16)',
+  skyTop: '#5f7fde',
+  skyHorizon: '#98b4fa',
+  farSilhouette: '#6e8ee6',
+  midFoliage: '#7fa0f2',
+  terrainCore: '#633519',
+  rimLight: '#72ca22',
+  biolumAccent: '#d2e2f5',
+  hazardGlow: '#1a75e8',
+  hazeColor: '#afc5fc',
+  rayColor: '#eef5ff',
+  ambientTint: '#5f7fde',
 };
 
 const FROSTPEAK_COLOR_SCRIPT: ColorScript = {
-  skyTop: '#041326',
-  skyHorizon: '#1b5573',
-  farSilhouette: '#0d304c',
-  midFoliage: '#154766',
-  terrainCore: '#0e2236',
-  rimLight: '#b3f2ff',
-  biolumAccent: '#69f7e8',
-  hazardGlow: '#5ce1ff',
-  hazeColor: '#286c8c',
-  rayColor: '#ccfaff',
-  ambientTint: 'rgba(36, 98, 128, 0.14)',
+  skyTop: '#8aaae6',
+  skyHorizon: '#c8dffa',
+  farSilhouette: '#9cb8eb',
+  midFoliage: '#b2cbf2',
+  terrainCore: '#75401b',
+  rimLight: '#ffffff',
+  biolumAccent: '#a5e8ff',
+  hazardGlow: '#1e7be8',
+  hazeColor: '#dcebfa',
+  rayColor: '#ffffff',
+  ambientTint: '#8aaae6',
 };
 
 const SKYBRIDGE_COLOR_SCRIPT: ColorScript = {
-  skyTop: '#0a1830',
-  skyHorizon: '#3f4d70',
-  farSilhouette: '#1a2c48',
-  midFoliage: '#1f3e52',
-  terrainCore: '#141e30',
-  rimLight: '#ffd17a',
-  biolumAccent: '#6df0e8',
-  hazardGlow: '#ff9d63',
-  hazeColor: '#4e5478',
-  rayColor: '#ffe4a8',
-  ambientTint: 'rgba(78, 72, 104, 0.14)',
+  skyTop: '#5286ec',
+  skyHorizon: '#a2c9ff',
+  farSilhouette: '#dbeaff',
+  midFoliage: '#edf5ff',
+  terrainCore: '#5c3318',
+  rimLight: '#6bc420',
+  biolumAccent: '#ffffff',
+  hazardGlow: '#5286ec',
+  hazeColor: '#cce2ff',
+  rayColor: '#ffffff',
+  ambientTint: '#5286ec',
 };
 
 const CALDERA_COLOR_SCRIPT: ColorScript = {
-  skyTop: '#120818',
-  skyHorizon: '#4e1a24',
-  farSilhouette: '#260d18',
-  midFoliage: '#32141f',
-  terrainCore: '#17101c',
-  rimLight: '#ff964c',
-  biolumAccent: '#ffd25e',
-  hazardGlow: '#ff4b1f',
-  hazeColor: '#5c2228',
-  rayColor: '#ffbf80',
-  ambientTint: 'rgba(84, 24, 24, 0.16)',
+  skyTop: '#c44632',
+  skyHorizon: '#f49a47',
+  farSilhouette: '#8f3028',
+  midFoliage: '#a83c2a',
+  terrainCore: '#3d2829',
+  rimLight: '#ff9248',
+  biolumAccent: '#ffd452',
+  hazardGlow: '#ff4818',
+  hazeColor: '#f7b267',
+  rayColor: '#ffe3a8',
+  ambientTint: '#c44632',
 };
 
 function createNibelCanopy(): MapDefinition {
   const s = NIBEL_COLOR_SCRIPT;
   return {
     id: 'nibel_canopy',
-    name: 'Nibel Spirit Canopy',
-    subtitle: 'Ancient T-Pillar & Emerald Blight',
+    name: 'Acid Factory',
+    subtitle: 'Steel T-Pillar & Acid Ooze',
     description:
-      'Twin mossy cliffs flank an ancient Spirit Tree pillar towering over bubbling bioluminescent blight.',
+      'Slate steel T-pillars and factory platforms hover over bright bubbling neon-green acid.',
     worldWidth: WORLD_WIDTH,
     worldHeight: WORLD_HEIGHT,
     colorScript: { ...s },
@@ -311,18 +287,12 @@ function createNibelCanopy(): MapDefinition {
         damage: 18,
         dps: 24,
         knockbackY: -640,
-        color: '#0e8f4f',
-        glowColor: '#44ff82',
+        color: '#2ee61c',
+        glowColor: '#91ff2e',
         wavePhase: 0,
       }),
     ],
-    props: [
-      makeLantern('nibel_lantern_1', 590, 485, 58, '#7dffe1', 0.4),
-      makeLantern('nibel_lantern_2', 1010, 485, 64, '#7dffe1', 2.1),
-      makeLantern('nibel_lantern_3', 260, 404, 52, '#62ffad', 1.3),
-      makeLantern('nibel_lantern_4', 1340, 404, 56, '#62ffad', 3.7),
-      makeLantern('nibel_lantern_5', 800, 341, 44, '#a2ffe8', 4.9),
-    ],
+    props: [],
     decor: [
       makeDecor({ id: 'nd1', kind: 'spirit_tree', x: 800, y: 800, scale: 1.35, depth: 0.35, color: '#09242e', glowColor: '#4affc2' }),
       makeDecor({ id: 'nd2', kind: 'spirit_tree', x: 240, y: 780, scale: 1.05, depth: 0.3, color: '#08202c', glowColor: '#3be8b8' }),
@@ -345,10 +315,10 @@ function createMoonlitLagoon(): MapDefinition {
   const raftX = [425, 635, 845, 1055];
   return {
     id: 'moonlit_lagoon',
-    name: 'Moonlit Lagoon',
-    subtitle: 'Buoyant Crates & Tidal Surge',
+    name: 'Ocean Crates',
+    subtitle: 'Bobbing Crates & Blue Waves',
     description:
-      'Flanking sea-arch cliffs linked by four floating spirit-wood rafts bobbing across glowing ocean waves.',
+      'Grass-topped dirt cliffs linked by four buoyant wooden crates drifting across bright ocean waves.',
     worldWidth: WORLD_WIDTH,
     worldHeight: WORLD_HEIGHT,
     colorScript: { ...s },
@@ -441,16 +411,12 @@ function createMoonlitLagoon(): MapDefinition {
         damage: 8,
         dps: 16,
         knockbackY: -540,
-        color: '#0e698e',
-        glowColor: '#3ef2ff',
+        color: '#1c75e8',
+        glowColor: '#ffffff',
         wavePhase: 0.4,
       }),
     ],
-    props: [
-      makeLantern('lagoon_lantern_1', 165, 449, 54, '#88f7ff', 0.8),
-      makeLantern('lagoon_lantern_2', 1435, 449, 54, '#88f7ff', 2.7),
-      makeLantern('lagoon_lantern_3', 800, 514, 46, '#ffe49c', 1.5),
-    ],
+    props: [],
     decor: [
       makeDecor({ id: 'ld1', kind: 'arch', x: 210, y: 590, scale: 1.25, depth: 0.7, color: '#0c2740', glowColor: '#6ee9ff' }),
       makeDecor({ id: 'ld2', kind: 'arch', x: 1390, y: 590, scale: 1.25, depth: 0.7, flipX: true, color: '#0c2740', glowColor: '#6ee9ff' }),
@@ -490,10 +456,10 @@ function createAstralSanctuary(): MapDefinition {
 
   return {
     id: 'astral_sanctuary',
-    name: 'Astral Spin Sanctuary',
-    subtitle: 'Rotating Runic Octagon Cage',
+    name: 'Spinning Cage',
+    subtitle: 'Rotating Steel Octagon Cage',
     description:
-      'A colossal spinning runic octagon rotates suspended above the stars between glowing moss terraces.',
+      'A chunky riveted grey octagon cage spins in a bright periwinkle sky between grassy ledges.',
     worldWidth: WORLD_WIDTH,
     worldHeight: WORLD_HEIGHT,
     colorScript: { ...s },
@@ -579,10 +545,6 @@ function createAstralSanctuary(): MapDefinition {
         phase: 0,
         data: { wheelRadius: WHEEL_RADIUS },
       }),
-      makeLantern('astral_lantern_1', 180, 414, 52, '#ffd86b', 0.2),
-      makeLantern('astral_lantern_2', 325, 414, 48, '#8cf0ff', 1.8),
-      makeLantern('astral_lantern_3', 1275, 414, 48, '#8cf0ff', 3.1),
-      makeLantern('astral_lantern_4', 1420, 414, 52, '#ffd86b', 4.4),
     ],
     decor: [
       makeDecor({ id: 'ad1', kind: 'ruin', x: 800, y: 460, scale: 1.5, depth: 0.28, color: '#0f1c3d', glowColor: '#6aaeff' }),
@@ -610,10 +572,10 @@ function createFrostpeakCrossing(): MapDefinition {
 
   return {
     id: 'frostpeak_crossing',
-    name: 'Frostpeak Crossing',
-    subtitle: 'Crumbling Runic Ice Bridge',
+    name: 'Ice Bridge',
+    subtitle: 'Crumbling Glacial Ice Slabs',
     description:
-      'Slick glacier cliffs connected by six ancient ice slabs that fracture and collapse beneath heavy steps.',
+      'Snow-capped brown cliffs connected by six pale-blue ice blocks that crack and fall underfoot.',
     worldWidth: WORLD_WIDTH,
     worldHeight: WORLD_HEIGHT,
     colorScript: { ...s },
@@ -725,17 +687,12 @@ function createFrostpeakCrossing(): MapDefinition {
         damage: 14,
         dps: 22,
         knockbackY: -560,
-        color: '#0d5678',
-        glowColor: '#6beeff',
+        color: '#1e7be8',
+        glowColor: '#ffffff',
         wavePhase: 1.2,
       }),
     ],
-    props: [
-      makeLantern('frost_lantern_1', 155, 429, 50, '#b3f5ff', 0.6),
-      makeLantern('frost_lantern_2', 1445, 429, 50, '#b3f5ff', 2.4),
-      makeLantern('frost_lantern_3', 548, 397, 46, '#70ffe8', 1.7),
-      makeLantern('frost_lantern_4', 1052, 397, 46, '#70ffe8', 3.9),
-    ],
+    props: [],
     decor: [
       makeDecor({ id: 'fd1', kind: 'crystal', x: 100, y: 555, scale: 1.15, depth: 1.0, color: '#246685', glowColor: '#a8f4ff' }),
       makeDecor({ id: 'fd2', kind: 'crystal', x: 1500, y: 555, scale: 1.15, depth: 1.0, flipX: true, color: '#246685', glowColor: '#a8f4ff' }),
@@ -752,19 +709,19 @@ function createFrostpeakCrossing(): MapDefinition {
 function createSkybridgeCaravan(): MapDefinition {
   const s = SKYBRIDGE_COLOR_SCRIPT;
   const barges = [
-    { x: 60, y: 590 },
-    { x: 436, y: 560 },
-    { x: 812, y: 595 },
-    { x: 1188, y: 550 },
-    { x: 1564, y: 585 },
+    { x: 60, y: 668 },
+    { x: 436, y: 656 },
+    { x: 812, y: 678 },
+    { x: 1188, y: 660 },
+    { x: 1564, y: 672 },
   ];
 
   return {
     id: 'skybridge_caravan',
-    name: 'Skybridge Caravan',
-    subtitle: 'Drifting Spirit Barge Convoy',
+    name: 'Mountain Highway',
+    subtitle: 'Cartoon Semi-Truck Convoy',
     description:
-      'An endless procession of luminous sky barges glides between golden alpine watchtowers over a misty abyss.',
+      'Colorful corrugated semi-trucks cruise past towering snow-capped peaks under a sunny sky.',
     worldWidth: WORLD_WIDTH,
     worldHeight: WORLD_HEIGHT,
     colorScript: { ...s },
@@ -859,12 +816,7 @@ function createSkybridgeCaravan(): MapDefinition {
         wavePhase: 0,
       }),
     ],
-    props: [
-      makeLantern('sky_lantern_1', 140, 427, 50, '#ffd880', 0.5),
-      makeLantern('sky_lantern_2', 1460, 427, 50, '#ffd880', 2.8),
-      makeLantern('sky_lantern_3', 715, 382, 46, '#7bf5ea', 1.2),
-      makeLantern('sky_lantern_4', 885, 382, 46, '#7bf5ea', 3.6),
-    ],
+    props: [],
     decor: [
       makeDecor({ id: 'sd1', kind: 'arch', x: 420, y: 760, scale: 1.35, depth: 0.3, color: '#192a42', glowColor: '#ffcf7a' }),
       makeDecor({ id: 'sd2', kind: 'arch', x: 800, y: 760, scale: 1.35, depth: 0.3, color: '#192a42', glowColor: '#ffcf7a' }),
@@ -882,10 +834,10 @@ function createKurosCaldera(): MapDefinition {
   const s = CALDERA_COLOR_SCRIPT;
   return {
     id: 'kuros_caldera',
-    name: "Kuro's Caldera",
-    subtitle: 'Obsidian Ruins & Thermal Updrafts',
+    name: 'Volcano Caldera',
+    subtitle: 'Obsidian Cliffs & Updrafts',
     description:
-      'Scorched volcanic islands suspended over molten magma, linked by three rising thermal air columns.',
+      'Bold obsidian islands over bright molten lava, linked by three rising thermal air columns.',
     worldWidth: WORLD_WIDTH,
     worldHeight: WORLD_HEIGHT,
     colorScript: { ...s },
@@ -971,8 +923,8 @@ function createKurosCaldera(): MapDefinition {
         damage: 22,
         dps: 30,
         knockbackY: -690,
-        color: '#b8240c',
-        glowColor: '#ff5d1f',
+        color: '#ff4818',
+        glowColor: '#ffd038',
         wavePhase: 0.7,
       }),
     ],
@@ -1016,10 +968,6 @@ function createKurosCaldera(): MapDefinition {
         phase: 3.4,
         data: { strength: 2250 },
       }),
-      makeLantern('caldera_lantern_1', 210, 414, 48, '#ffb052', 0.3, '#2b161b'),
-      makeLantern('caldera_lantern_2', 1390, 414, 48, '#ffb052', 2.2, '#2b161b'),
-      makeLantern('caldera_lantern_3', 720, 369, 44, '#ff7340', 1.4, '#2b161b'),
-      makeLantern('caldera_lantern_4', 880, 369, 44, '#ff7340', 3.9, '#2b161b'),
     ],
     decor: [
       makeDecor({ id: 'cd1', kind: 'ruin', x: 800, y: 540, scale: 1.15, depth: 0.45, color: '#24101a', glowColor: '#ff7033' }),

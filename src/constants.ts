@@ -15,13 +15,19 @@ export const WORLD_HEIGHT = 900;
 export const FIXED_DT = 1 / 60;
 export const MAX_FRAME_DT = 0.05;
 
-export const GRAVITY = 1500;
+export const GRAVITY = 1320;
+export const GRAVITY_RISE = 1320;
+export const GRAVITY_FALL = 860;
+export const TERMINAL_FALL_VELOCITY = 640;
 export const PLAYER_RADIUS = 18;
 export const PLAYER_HEIGHT = 68;
 export const PLAYER_MAX_HP = 100;
-export const PLAYER_MOVE_SPEED = 460;
-export const PLAYER_JUMP_SPEED = 670;
-export const COYOTE_TIME = 0.1;
+export const PLAYER_MOVE_SPEED = 500;
+export const PLAYER_JUMP_SPEED = 840;
+export const DEFAULT_MAX_JUMPS = 3;
+export const JUMP_COOLDOWN_SEC = 0.28;
+export const DEFAULT_JUMP_HOLD_TIME = 0.85;
+export const COYOTE_TIME = 0.12;
 export const HIT_INVULN_TIME = 0.22;
 
 export const DOMAIN_MAX_CHARGE = 100;
@@ -34,8 +40,8 @@ export const DOMAIN_CLASH_TIME = 0.45;
 
 export const JOYSTICK_OUTER_PRIME = 0.72;
 export const JOYSTICK_CANCEL_RADIUS = 0.35;
-export const JOYSTICK_JUMP_Y = -0.58;
-export const JOYSTICK_JUMP_MAG = 0.65;
+export const JOYSTICK_JUMP_Y = -0.52;
+export const JOYSTICK_JUMP_MAG = 0.58;
 export const JOYSTICK_DOUBLE_TAP_MS = 280;
 export const JOYSTICK_DEADZONE = 0.15;
 
@@ -43,33 +49,33 @@ export const PLAYER_PRESETS: readonly PlayerPreset[] = [
   {
     slotIndex: 0,
     name: 'Lumen',
-    color: '#38f6ff',
-    rimColor: '#9effff',
-    defaultAccessory: 'spirit_ears',
+    color: '#00e8ff',
+    rimColor: '#99f8ff',
+    defaultAccessory: 'none',
     defaultWeaponId: 'uno_deck',
   },
   {
     slotIndex: 1,
     name: 'Nibel',
-    color: '#3df59b',
-    rimColor: '#b0ffd7',
-    defaultAccessory: 'leaf_crest',
+    color: '#ffe600',
+    rimColor: '#fff699',
+    defaultAccessory: 'none',
     defaultWeaponId: 'stormbreaker',
   },
   {
     slotIndex: 2,
     name: 'Solin',
-    color: '#ffd15c',
-    rimColor: '#ffebb0',
-    defaultAccessory: 'halo',
+    color: '#2de64b',
+    rimColor: '#a6ffb4',
+    defaultAccessory: 'none',
     defaultWeaponId: 'cap_shield',
   },
   {
     slotIndex: 3,
     name: 'Ember',
-    color: '#ff5e7e',
-    rimColor: '#ffb0c2',
-    defaultAccessory: 'horns',
+    color: '#ff3b4e',
+    rimColor: '#ff9ea8',
+    defaultAccessory: 'none',
     defaultWeaponId: 'infinity_gauntlet',
   },
 ] as const;

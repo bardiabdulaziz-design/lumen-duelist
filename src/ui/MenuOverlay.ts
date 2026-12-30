@@ -1,4 +1,10 @@
-import { ALL_WEAPON_IDS, HEAD_ACCESSORIES, PLAYER_PRESETS } from '../constants';
+import {
+  ALL_WEAPON_IDS,
+  DEFAULT_JUMP_HOLD_TIME,
+  HEAD_ACCESSORIES,
+  PLAYER_MAX_HP,
+  PLAYER_PRESETS,
+} from '../constants';
 import { MAP_LIST } from '../maps/mapRegistry';
 import type {
   AbilityTriggerMode,
@@ -20,18 +26,19 @@ export interface MenuCallbacks {
   onBackToMenu: () => void;
   onSettingsChange: (patch: Partial<MatchSettings>, rebuildPreview?: boolean) => void;
   onSlotChange: (slotIndex: number, patch: Partial<MatchSettings['slots'][number]>) => void;
+  onResetTuning?: () => void;
   onUiClick: () => void;
 }
 
 const SPIRIT_SWATCHES: readonly { color: string; rim: string; name: string }[] = [
-  { color: '#38f6ff', rim: '#9effff', name: 'Spirit Cyan' },
-  { color: '#3df59b', rim: '#b0ffd7', name: 'Nibel Emerald' },
-  { color: '#ffd15c', rim: '#ffebb0', name: 'Solar Amber' },
-  { color: '#ff5e7e', rim: '#ffb0c2', name: 'Kuro Crimson' },
-  { color: '#b77cff', rim: '#e1c6ff', name: 'Astral Violet' },
-  { color: '#58b4ff', rim: '#b5deff', name: 'Frost Azure' },
-  { color: '#ff8a5b', rim: '#ffc8b0', name: 'Cinder Coral' },
-  { color: '#e6f7ff', rim: '#ffffff', name: 'Lumen Pearl' },
+  { color: '#00e8ff', rim: '#99f8ff', name: 'Cyan' },
+  { color: '#ffe600', rim: '#fff699', name: 'Yellow' },
+  { color: '#2de64b', rim: '#a6ffb4', name: 'Green' },
+  { color: '#ff3b4e', rim: '#ff9ea8', name: 'Red' },
+  { color: '#b77cff', rim: '#e1c6ff', name: 'Violet' },
+  { color: '#2b95ff', rim: '#9dd0ff', name: 'Cobalt' },
+  { color: '#ff8a3d', rim: '#ffc99f', name: 'Orange' },
+  { color: '#f4faff', rim: '#ffffff', name: 'White' },
 ];
 
 const CONTROL_CYCLE: readonly ControlSlot[] = [
@@ -235,7 +242,7 @@ export class MenuOverlay {
 
     const tagline = document.createElement('p');
     tagline.className = 'ld-tagline';
-    tagline.textContent = '18 mythic relics · 6 living bioluminescent arenas · Domain Expansions';
+    tagline.textContent = '18 mythic relics · 6 arenas · Domain Expansions';
 
     emblem.append(kicker, title, divider, tagline);
 
@@ -243,16 +250,16 @@ export class MenuOverlay {
     launchGrid.className = 'ld-player-launch-grid';
 
     const counts: Array<{ count: 1 | 2 | 3 | 4; label: string; sub: string }> = [
-      { count: 1, label: '1 Player', sub: 'Solo vs Spirit CPU' },
-      { count: 2, label: '2 Players', sub: 'Opposite-Corner Duel' },
-      { count: 3, label: '3 Players', sub: 'Triple Multi-Touch' },
-      { count: 4, label: '4 Players', sub: 'Full 4-Corner Brawl' },
+      { count: 1, label: '1 Player', sub: 'Solo vs CPU' },
+      { count: 2, label: '2 Players', sub: 'Corner Duel' },
+      { count: 3, label: '3 Players', sub: 'Triple Brawl' },
+      { count: 4, label: '4 Players', sub: '4-Corner Chaos' },
     ];
 
     for (const item of counts) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'ld-launch-card';
+      btn.className = `ld-launch-card ld-launch-p${item.count}`;
 
       const orbs = document.createElement('div');
       orbs.className = 'ld-launch-orbs';
@@ -260,7 +267,7 @@ export class MenuOverlay {
       for (let i = 0; i < item.count; i++) {
         const orb = document.createElement('span');
         orb.className = 'ld-launch-orb';
-        const c = PLAYER_PRESETS[i]?.color ?? '#38f6ff';
+        const c = PLAYER_PRESETS[i]?.color ?? '#00e8ff';
         orb.style.background = c;
         orb.style.color = c;
         orbs.appendChild(orb);
@@ -745,12 +752,12 @@ export class MenuOverlay {
       this.modeSegmented.appendChild(btn);
     }
 
-    // Best-of toggle (Bo3 / Bo5 / Endless)
+    // Best-of toggle (Endless primary default / Bo3 / Bo5)
     this.bestOfSegmented.textContent = '';
     const series: Array<{ value: number; label: string }> = [
+      { value: 0, label: 'Endless' },
       { value: 3, label: 'Bo3' },
       { value: 5, label: 'Bo5' },
-      { value: 0, label: 'Endless' },
     ];
     for (const opt of series) {
       const btn = document.createElement('button');
@@ -884,61 +891,186 @@ export class MenuOverlay {
     trigRow.append(trigLabel, trigSeg);
     this.settingsBodyEl.appendChild(trigRow);
 
-    // 2. Range Sliders helper
-    const addSliderRow = (
-      id: string,
-      title: string,
-      hint: string,
-      value01: number,
-      onInput: (val01: number) => void,
-    ): void => {
+    // 2. Range Sliders helper (supports custom min/max/step/format + optional release chime)
+    const addSliderRow = (opts: {
+      id: string;
+      title: string;
+      hint: string;
+      min: number;
+      max: number;
+      step: number;
+      value: number;
+      format: (raw: number) => string;
+      onInput: (raw: number) => void;
+      onChange?: () => void;
+    }): void => {
       const row = document.createElement('div');
       row.className = 'ld-setting-row';
       const labelGrp = document.createElement('label');
-      labelGrp.htmlFor = id;
+      labelGrp.htmlFor = opts.id;
       labelGrp.className = 'ld-setting-label-group';
-      labelGrp.innerHTML = `<span class="ld-setting-title">${title}</span><span class="ld-setting-hint">${hint}</span>`;
+      labelGrp.innerHTML = `<span class="ld-setting-title">${opts.title}</span><span class="ld-setting-hint">${opts.hint}</span>`;
 
       const wrap = document.createElement('div');
       wrap.className = 'ld-slider-wrap';
 
       const input = document.createElement('input');
       input.type = 'range';
-      input.id = id;
+      input.id = opts.id;
       input.className = 'ld-slider';
-      input.min = '0';
-      input.max = '100';
-      input.step = '5';
-      const pct = Math.round(Math.max(0, Math.min(1, value01)) * 100);
-      input.value = String(pct);
+      input.min = String(opts.min);
+      input.max = String(opts.max);
+      input.step = String(opts.step);
+      const clamped = Math.max(opts.min, Math.min(opts.max, opts.value));
+      input.value = String(clamped);
 
       const valLabel = document.createElement('span');
       valLabel.className = 'ld-slider-val';
-      valLabel.textContent = `${pct}%`;
 
       const syncSlider = (): void => {
-        input.style.setProperty('--attr-min', input.min || '0');
-        input.style.setProperty('--attr-max', input.max || '100');
+        const text = opts.format(Number(input.value));
+        input.style.setProperty('--attr-min', input.min);
+        input.style.setProperty('--attr-max', input.max);
         input.style.setProperty('--control-value', input.value);
-        input.setAttribute('aria-valuetext', `${input.value}%`);
-        valLabel.textContent = `${input.value}%`;
+        input.setAttribute('aria-valuetext', text);
+        valLabel.textContent = text;
       };
       syncSlider();
       input.addEventListener('input', () => {
         syncSlider();
-        onInput(Number(input.value) / 100);
+        opts.onInput(Number(input.value));
       });
+      if (opts.onChange) {
+        input.addEventListener('change', opts.onChange);
+      }
 
       wrap.append(input, valLabel);
       row.append(labelGrp, wrap);
       this.settingsBodyEl.appendChild(row);
     };
 
-    addSliderRow('ld-sfx-vol', 'SFX Volume', 'Weapon impacts, clashes & Domain chimes', settings.sfxVolume, (v) => {
-      this.callbacks.onSettingsChange({ sfxVolume: v });
+    const tuningHeading = document.createElement('div');
+    tuningHeading.className = 'ld-settings-section-head';
+    const tuningTitle = document.createElement('span');
+    tuningTitle.className = 'ld-section-label';
+    tuningTitle.textContent = 'Movement & Health Tuning';
+    const resetTuningBtn = document.createElement('button');
+    resetTuningBtn.type = 'button';
+    resetTuningBtn.className = 'ld-btn ld-btn-sm';
+    resetTuningBtn.textContent = 'Reset Defaults';
+    resetTuningBtn.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      if (this.callbacks.onResetTuning) {
+        this.callbacks.onResetTuning();
+      } else {
+        this.callbacks.onSettingsChange({
+          maxHp: PLAYER_MAX_HP,
+          moveSpeedScale: 1.0,
+          jumpHeightScale: 1.0,
+          fallSpeedScale: 1.0,
+          jumpHoldTime: DEFAULT_JUMP_HOLD_TIME,
+          knockbackScale: 1.0,
+        });
+      }
+      if (this.lastState) this.renderSettingsContent(this.lastState.settings);
     });
-    addSliderRow('ld-amb-vol', 'Ambient Music', 'Soft pentatonic Ori sanctuary chimes', settings.ambientVolume, (v) => {
-      this.callbacks.onSettingsChange({ ambientVolume: v });
+    tuningHeading.append(tuningTitle, resetTuningBtn);
+    this.settingsBodyEl.appendChild(tuningHeading);
+
+    addSliderRow({
+      id: 'ld-tune-dlg-hp',
+      title: 'Fighter HP',
+      hint: 'Starting & max health for every duelist (50–300)',
+      min: 50,
+      max: 300,
+      step: 10,
+      value: settings.maxHp ?? PLAYER_MAX_HP,
+      format: (v) => `${Math.round(v)} HP`,
+      onInput: (v) => this.callbacks.onSettingsChange({ maxHp: Math.round(v) }),
+    });
+    addSliderRow({
+      id: 'ld-tune-dlg-speed',
+      title: 'Move Speed',
+      hint: 'Ground & air run responsiveness multiplier',
+      min: 0.5,
+      max: 2.0,
+      step: 0.1,
+      value: settings.moveSpeedScale ?? 1.0,
+      format: (v) => `${v.toFixed(1)}×`,
+      onInput: (v) => this.callbacks.onSettingsChange({ moveSpeedScale: Number(v.toFixed(1)) }),
+    });
+    addSliderRow({
+      id: 'ld-tune-dlg-jump',
+      title: 'Jump Height',
+      hint: 'Impulse height for ground & air triple jumps',
+      min: 0.6,
+      max: 1.8,
+      step: 0.1,
+      value: settings.jumpHeightScale ?? 1.0,
+      format: (v) => `${v.toFixed(1)}×`,
+      onInput: (v) => this.callbacks.onSettingsChange({ jumpHeightScale: Number(v.toFixed(1)) }),
+    });
+    addSliderRow({
+      id: 'ld-tune-dlg-fall',
+      title: 'Fall Gravity',
+      hint: 'Lower values feel floatier in mid-air',
+      min: 0.4,
+      max: 1.6,
+      step: 0.1,
+      value: settings.fallSpeedScale ?? 1.0,
+      format: (v) => `${v.toFixed(1)}×`,
+      onInput: (v) => this.callbacks.onSettingsChange({ fallSpeedScale: Number(v.toFixed(1)) }),
+    });
+    addSliderRow({
+      id: 'ld-tune-dlg-hold',
+      title: 'Jump Hold Time',
+      hint: 'How long holding UP on touch stick triggers a jump',
+      min: 0.1,
+      max: 1.5,
+      step: 0.05,
+      value: settings.jumpHoldTime ?? DEFAULT_JUMP_HOLD_TIME,
+      format: (v) => `${v.toFixed(2)}s`,
+      onInput: (v) => this.callbacks.onSettingsChange({ jumpHoldTime: Number(v.toFixed(2)) }),
+    });
+    addSliderRow({
+      id: 'ld-tune-dlg-knock',
+      title: 'Knockback',
+      hint: 'Hit launch force multiplier for chaotic brawls',
+      min: 0.5,
+      max: 2.0,
+      step: 0.1,
+      value: settings.knockbackScale ?? 1.0,
+      format: (v) => `${v.toFixed(1)}×`,
+      onInput: (v) => this.callbacks.onSettingsChange({ knockbackScale: Number(v.toFixed(1)) }),
+    });
+
+    const audioHeading = document.createElement('div');
+    audioHeading.className = 'ld-settings-section-head';
+    audioHeading.innerHTML = '<span class="ld-section-label">Audio & Controls</span>';
+    this.settingsBodyEl.appendChild(audioHeading);
+
+    addSliderRow({
+      id: 'ld-sfx-vol',
+      title: 'SFX Volume',
+      hint: 'Release slider to play a test chime on iPad',
+      min: 0,
+      max: 100,
+      step: 5,
+      value: Math.round((settings.sfxVolume ?? 0.7) * 100),
+      format: (v) => `${Math.round(v)}%`,
+      onInput: (v) => this.callbacks.onSettingsChange({ sfxVolume: Math.max(0, Math.min(1, v / 100)) }),
+      onChange: () => this.callbacks.onUiClick(),
+    });
+    addSliderRow({
+      id: 'ld-amb-vol',
+      title: 'Ambient Music',
+      hint: 'Soft arena chimes and background bed',
+      min: 0,
+      max: 100,
+      step: 5,
+      value: Math.round((settings.ambientVolume ?? 0.35) * 100),
+      format: (v) => `${Math.round(v)}%`,
+      onInput: (v) => this.callbacks.onSettingsChange({ ambientVolume: Math.max(0, Math.min(1, v / 100)) }),
     });
 
     // 3. Switch toggles helper

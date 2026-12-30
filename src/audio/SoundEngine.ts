@@ -69,12 +69,18 @@ function getAudioContextConstructor(): AudioCtxCtor | null {
   return w.AudioContext ?? w.webkitAudioContext ?? null;
 }
 
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
   private sfxGain: GainNode | null = null;
   private ambientGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+
+  private htmlAudioUnlocked = false;
+  private silentAudioEl: HTMLAudioElement | null = null;
 
   private sfxVolume = 0.7;
   private ambientVolume = 0.35;
@@ -87,8 +93,62 @@ export class SoundEngine {
   private ambientDroneGains: GainNode[] = [];
   private disposed = false;
 
+  isRunning(): boolean {
+    return this.ctx?.state === 'running';
+  }
+
+  private ensureAmbientStarted(): void {
+    if (
+      !this.disposed &&
+      this.ambientActive &&
+      this.ctx?.state === 'running' &&
+      this.ambientDroneNodes.length === 0
+    ) {
+      this.buildAmbientBed(this.ambientMapId);
+      this.scheduleAmbientNote();
+    }
+  }
+
   unlock(): void {
     if (this.disposed) return;
+
+    // 1. iPadOS 17+ WebKit AudioSession playback routing (bypasses Silent Switch)
+    if (typeof navigator !== 'undefined') {
+      const nav = navigator as unknown as { audioSession?: { type?: string } };
+      if (nav.audioSession) {
+        try {
+          nav.audioSession.type = 'playback';
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    // 2. Unlock iPad/iOS WebKit hardware audio path via a silent inline WAV element
+    if (!this.htmlAudioUnlocked && typeof Audio !== 'undefined') {
+      try {
+        if (!this.silentAudioEl) {
+          const el = new Audio(SILENT_WAV_DATA_URI);
+          el.setAttribute('playsinline', 'true');
+          (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+          el.preload = 'auto';
+          el.volume = 0.01;
+          this.silentAudioEl = el;
+        }
+        const p = this.silentAudioEl.play();
+        if (p && typeof p.then === 'function') {
+          void p
+            .then(() => {
+              this.htmlAudioUnlocked = true;
+            })
+            .catch(() => {});
+        }
+      } catch {
+        // Ignore if environment forbids HTMLAudioElement playback
+      }
+    }
+
+    // 3. Create AudioContext / webkitAudioContext if missing and wire statechange listener
     const Ctor = getAudioContextConstructor();
     if (!Ctor) return;
 
@@ -119,13 +179,32 @@ export class SoundEngine {
       this.ambientGain = ambientGain;
 
       this.noiseBuffer = this.createNoiseBuffer(this.ctx);
+
+      const onStateChange = () => {
+        this.ensureAmbientStarted();
+      };
+      try {
+        if (typeof this.ctx.addEventListener === 'function') {
+          this.ctx.addEventListener('statechange', onStateChange);
+        } else {
+          this.ctx.onstatechange = onStateChange;
+        }
+      } catch {
+        // Ignore if statechange listener registration is unsupported
+      }
     }
 
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
+    // 4. Resume both 'suspended' and iPadOS 'interrupted' states
+    if (this.ctx.state !== 'running') {
+      void this.ctx
+        .resume()
+        .then(() => {
+          this.ensureAmbientStarted();
+        })
+        .catch(() => {});
     }
 
-    // Play a 1-sample silent buffer to reliably unlock audio output on iOS/iPadOS Safari
+    // 5. Play a 1-sample silent buffer to reliably unlock audio output on iOS/iPadOS Safari
     try {
       const silent = this.ctx.createBuffer(1, 1, 22050);
       const src = this.ctx.createBufferSource();
@@ -136,10 +215,8 @@ export class SoundEngine {
       // Ignore if environment forbids immediate buffer playback
     }
 
-    if (this.ambientActive && this.ambientDroneNodes.length === 0) {
-      this.buildAmbientBed(this.ambientMapId);
-      this.scheduleAmbientNote();
-    }
+    // 6. Start ambient bed immediately if already running and needed
+    this.ensureAmbientStarted();
   }
 
   setVolumes(sfx: number, ambient: number): void {
@@ -156,7 +233,11 @@ export class SoundEngine {
 
   play(event: SoundEvent): void {
     if (this.disposed || this.sfxVolume <= 0.001) return;
-    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.sfxGain) return;
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {});
+      return;
+    }
 
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const minGap = THROTTLE_MS[event.type] ?? 18;
@@ -306,6 +387,12 @@ export class SoundEngine {
     this.ambientActive = true;
 
     if (!this.ctx || !this.ambientGain) return;
+    if (this.ctx.state !== 'running') {
+      if (changedMap) {
+        this.teardownAmbientNodes();
+      }
+      return;
+    }
     if (changedMap || this.ambientDroneNodes.length === 0) {
       this.teardownAmbientNodes();
       this.buildAmbientBed(mapId);
@@ -323,6 +410,15 @@ export class SoundEngine {
   dispose(): void {
     this.disposed = true;
     this.stopAmbient();
+    if (this.silentAudioEl) {
+      try {
+        this.silentAudioEl.pause();
+      } catch {
+        // Ignore
+      }
+      this.silentAudioEl = null;
+      this.htmlAudioUnlocked = false;
+    }
     if (this.ctx) {
       const ctx = this.ctx;
       this.ctx = null;
@@ -353,11 +449,15 @@ export class SoundEngine {
       Number.isFinite(worldX) &&
       typeof ctx.createStereoPanner === 'function'
     ) {
-      const panner = ctx.createStereoPanner();
-      const norm = (worldX / WORLD_WIDTH) * 2 - 1;
-      panner.pan.value = Math.max(-0.65, Math.min(0.65, norm * 0.65));
-      gain.connect(panner);
-      panner.connect(this.sfxGain!);
+      try {
+        const panner = ctx.createStereoPanner();
+        const norm = (worldX / WORLD_WIDTH) * 2 - 1;
+        panner.pan.value = Math.max(-0.65, Math.min(0.65, norm * 0.65));
+        gain.connect(panner);
+        panner.connect(this.sfxGain!);
+      } catch {
+        gain.connect(this.sfxGain!);
+      }
     } else {
       gain.connect(this.sfxGain!);
     }

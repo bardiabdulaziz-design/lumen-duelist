@@ -13,9 +13,11 @@ import type { Projectile, UnoColor, WeaponId } from '../types';
 import { applyUnoHitEffect } from '../weapons/unoWeapon';
 import {
   WEAPON_LIST,
+  WEAPON_MELEE_PROFILES,
   WEAPON_META,
   createWeaponState,
   onPlayerDamagedByWeapon,
+  updateWeaponMeleeCollisions,
   updateWeapons,
 } from '../weapons/weaponRegistry';
 
@@ -402,6 +404,157 @@ describe('Infinity Gauntlet Domain & Captain Shield', () => {
     expect(pilot.status.flightFuel).toBeGreaterThan(0.2);
     expect(pilot.status.flightFuel).toBeLessThanOrEqual(1);
     expect(pilot.vy).toBeLessThan(0);
+  });
+});
+
+describe('Universal melee contact damage', () => {
+  const isolatePair = (loop: ReturnType<typeof makeLoop>) => {
+    const p2 = loop.state.players[2];
+    const p3 = loop.state.players[3];
+    p2.x = 120;
+    p2.y = 400;
+    p3.x = 1480;
+    p3.y = 400;
+    updateStickmanRig(p2, loop.state.platforms, FIXED_DT, 0, 1);
+    updateStickmanRig(p3, loop.state.platforms, FIXED_DT, 0, 1);
+  };
+
+  it('deals melee contact damage with all 18 weapons (including ranged ones) and respects per-target cooldowns', () => {
+    for (const id of ALL_WEAPON_IDS) {
+      const loop = makeLoop();
+      isolatePair(loop);
+      const attacker = loop.state.players[0];
+      const victim = loop.state.players[1];
+      attacker.x = 600;
+      attacker.y = 400;
+      attacker.facing = 1;
+      attacker.aimAngle = 0;
+      createWeaponState(attacker, id);
+      attacker.status.shieldOut = false;
+      attacker.status.axeOut = false;
+      attacker.status.frozenTimer = 0;
+      attacker.status.bubbledTimer = 0;
+
+      // Update rig so [handR, weaponTip] points strictly rightward from attacker
+      updateStickmanRig(attacker, loop.state.platforms, FIXED_DT, 0, 1);
+
+      // Place victim overlapping the weapon's [handR, weaponTip] segment
+      victim.x = attacker.rig.weaponTip.x;
+      victim.y = attacker.rig.weaponTip.y;
+      victim.hp = 100;
+      victim.status.invulnTimer = 0;
+      victim.custom = {};
+
+      const profile = WEAPON_MELEE_PROFILES[id];
+      expect(profile).toBeDefined();
+
+      updateWeaponMeleeCollisions(loop.state, FIXED_DT, (pl) =>
+        loop.createActionContext(pl, FIXED_DT)
+      );
+      expect(victim.hp, `weapon ${id} did not deal melee contact damage`).toBeLessThan(100);
+      expect(Number(attacker.custom?.[`meleeHitCd_${victim.id}`])).toBeCloseTo(
+        profile.cooldown,
+        3
+      );
+
+      // Immediate second contact tick MUST be blocked by per-target melee cooldown
+      const hpAfterFirstHit = victim.hp;
+      victim.status.invulnTimer = 0;
+      updateWeaponMeleeCollisions(loop.state, FIXED_DT, (pl) =>
+        loop.createActionContext(pl, FIXED_DT)
+      );
+      expect(victim.hp, `weapon ${id} ignored per-target melee cooldown`).toBe(hpAfterFirstHit);
+
+      // After cooldown expires, melee contact damages again
+      updateWeaponMeleeCollisions(loop.state, profile.cooldown + 0.02, (pl) =>
+        loop.createActionContext(pl, FIXED_DT)
+      );
+      victim.status.invulnTimer = 0;
+      updateWeaponMeleeCollisions(loop.state, FIXED_DT, (pl) =>
+        loop.createActionContext(pl, FIXED_DT)
+      );
+      expect(victim.hp, `weapon ${id} did not hit again after cooldown expired`).toBeLessThan(
+        hpAfterFirstHit
+      );
+    }
+  });
+
+  it('skips hand-held melee contact when cap_shield or stormbreaker is thrown away, and applies all 4 effects on rainbow UNO contact', () => {
+    // Thrown cap_shield
+    {
+      const loop = makeLoop();
+      isolatePair(loop);
+      const attacker = loop.state.players[0];
+      const victim = loop.state.players[1];
+      createWeaponState(attacker, 'cap_shield');
+      attacker.x = 600;
+      attacker.y = 400;
+      attacker.aimAngle = 0;
+      attacker.status.shieldOut = true;
+      updateStickmanRig(attacker, loop.state.platforms, FIXED_DT, 0, 1);
+      victim.x = attacker.rig.weaponTip.x;
+      victim.y = attacker.rig.weaponTip.y;
+      victim.hp = 100;
+      victim.status.invulnTimer = 0;
+      updateWeaponMeleeCollisions(loop.state, FIXED_DT, (pl) =>
+        loop.createActionContext(pl, FIXED_DT)
+      );
+      expect(victim.hp).toBe(100);
+    }
+
+    // Thrown stormbreaker
+    {
+      const loop = makeLoop();
+      isolatePair(loop);
+      const attacker = loop.state.players[0];
+      const victim = loop.state.players[1];
+      createWeaponState(attacker, 'stormbreaker');
+      attacker.x = 600;
+      attacker.y = 400;
+      attacker.aimAngle = 0;
+      attacker.status.axeOut = true;
+      updateStickmanRig(attacker, loop.state.platforms, FIXED_DT, 0, 1);
+      victim.x = attacker.rig.weaponTip.x;
+      victim.y = attacker.rig.weaponTip.y;
+      victim.hp = 100;
+      victim.status.invulnTimer = 0;
+      updateWeaponMeleeCollisions(loop.state, FIXED_DT, (pl) =>
+        loop.createActionContext(pl, FIXED_DT)
+      );
+      expect(victim.hp).toBe(100);
+    }
+
+    // Rainbow UNO contact applies all 4 effects (glue, frost, burn, reverse)
+    {
+      const loop = makeLoop();
+      isolatePair(loop);
+      const attacker = loop.state.players[0];
+      const victim = loop.state.players[1];
+      createWeaponState(attacker, 'uno_deck');
+      attacker.status.unoMode = 'rainbow';
+      attacker.status.unoColor = 'rainbow';
+      attacker.x = 600;
+      attacker.y = 400;
+      attacker.aimAngle = 0;
+      updateStickmanRig(attacker, loop.state.platforms, FIXED_DT, 0, 1);
+      victim.x = attacker.rig.weaponTip.x;
+      victim.y = attacker.rig.weaponTip.y;
+      victim.hp = 100;
+      victim.status.invulnTimer = 0;
+      victim.status.gluedTimer = 0;
+      victim.status.frozenTimer = 0;
+      victim.status.burnTimer = 0;
+      victim.status.reversedTimer = 0;
+
+      updateWeaponMeleeCollisions(loop.state, FIXED_DT, (pl) =>
+        loop.createActionContext(pl, FIXED_DT)
+      );
+      expect(victim.hp).toBeLessThan(100);
+      expect(victim.status.gluedTimer).toBeGreaterThan(0);
+      expect(victim.status.frozenTimer).toBeGreaterThan(0);
+      expect(victim.status.burnTimer).toBeGreaterThan(0);
+      expect(victim.status.reversedTimer).toBeGreaterThan(0);
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 import {
   ALL_WEAPON_IDS,
+  DEFAULT_MAX_JUMPS,
   DOMAIN_MAX_CHARGE,
   GRAVITY,
   WORLD_HEIGHT,
@@ -17,6 +18,7 @@ import type {
   Platform,
   PlayerState,
   Projectile,
+  SoundEventType,
   WeaponActionContext,
   WeaponId,
   WeaponMeta,
@@ -262,7 +264,7 @@ export const WEAPON_META: Record<WeaponId, WeaponMeta> = {
     category: 'dc',
     color: '#f59e0b',
     glowColor: '#fef08a',
-    description: 'Triple-jump wing glide & explosive Meteor Wing Dive slam.',
+    description: 'Four-jump wing glide & explosive Meteor Wing Dive slam.',
     abilityName: 'Meteor Wing Dive',
     domainName: DOMAIN_BLUEPRINTS.hawkman_mace.name,
     domainSubtitle: DOMAIN_BLUEPRINTS.hawkman_mace.subtitle,
@@ -334,6 +336,167 @@ export const WEAPON_META: Record<WeaponId, WeaponMeta> = {
 
 export const WEAPON_LIST: WeaponMeta[] = ALL_WEAPON_IDS.map((id) => WEAPON_META[id]);
 
+export interface WeaponMeleeProfile {
+  damage: number;
+  knockback: number;
+  hitRadius: number;
+  cooldown: number;
+  reachBonus: number;
+  sound: SoundEventType;
+}
+
+export const WEAPON_MELEE_PROFILES: Record<WeaponId, WeaponMeleeProfile> = {
+  // Heavy melee (15-18 dmg, 430-500 kb, hitRadius 18, cooldown 0.34s)
+  stormbreaker: {
+    damage: 18,
+    knockback: 500,
+    hitRadius: 18,
+    cooldown: 0.34,
+    reachBonus: 12,
+    sound: 'hit_heavy',
+  },
+  mjolnir: {
+    damage: 17,
+    knockback: 475,
+    hitRadius: 18,
+    cooldown: 0.34,
+    reachBonus: 8,
+    sound: 'thunder',
+  },
+  fantasy_battleaxe: {
+    damage: 17,
+    knockback: 480,
+    hitRadius: 18,
+    cooldown: 0.34,
+    reachBonus: 12,
+    sound: 'hit_heavy',
+  },
+  hawkman_mace: {
+    damage: 15,
+    knockback: 440,
+    hitRadius: 18,
+    cooldown: 0.34,
+    reachBonus: 12,
+    sound: 'hit_heavy',
+  },
+
+  // Medium melee (11-14 dmg, 340-410 kb, hitRadius 16, cooldown 0.30s)
+  vibranium_spear: {
+    damage: 13,
+    knockback: 390,
+    hitRadius: 16,
+    cooldown: 0.3,
+    reachBonus: 16,
+    sound: 'hit_heavy',
+  },
+  aquaman_trident: {
+    damage: 13,
+    knockback: 385,
+    hitRadius: 16,
+    cooldown: 0.3,
+    reachBonus: 14,
+    sound: 'hit_heavy',
+  },
+  fantasy_scythe: {
+    damage: 14,
+    knockback: 400,
+    hitRadius: 16,
+    cooldown: 0.3,
+    reachBonus: 14,
+    sound: 'ice_freeze',
+  },
+  cap_shield: {
+    damage: 12,
+    knockback: 410,
+    hitRadius: 16,
+    cooldown: 0.3,
+    reachBonus: 6,
+    sound: 'shield_clang',
+  },
+  panther_claws: {
+    damage: 12,
+    knockback: 345,
+    hitRadius: 16,
+    cooldown: 0.3,
+    reachBonus: 10,
+    sound: 'hit_light',
+  },
+  ten_rings: {
+    damage: 11,
+    knockback: 350,
+    hitRadius: 16,
+    cooldown: 0.3,
+    reachBonus: 12,
+    sound: 'ring_chime',
+  },
+  infinity_gauntlet: {
+    damage: 14,
+    knockback: 405,
+    hitRadius: 16,
+    cooldown: 0.3,
+    reachBonus: 6,
+    sound: 'hit_heavy',
+  },
+  green_lantern_ring: {
+    damage: 11,
+    knockback: 360,
+    hitRadius: 16,
+    cooldown: 0.3,
+    reachBonus: 8,
+    sound: 'construct',
+  },
+
+  // Ranged / throwable (8-10 dmg, 280-340 kb, hitRadius 15, cooldown 0.32s)
+  uno_deck: {
+    damage: 9,
+    knockback: 300,
+    hitRadius: 15,
+    cooldown: 0.32,
+    reachBonus: 6,
+    sound: 'card_flip',
+  },
+  hawkeye_bow: {
+    damage: 10,
+    knockback: 320,
+    hitRadius: 15,
+    cooldown: 0.32,
+    reachBonus: 8,
+    sound: 'hit_light',
+  },
+  iron_man_repulsors: {
+    damage: 10,
+    knockback: 335,
+    hitRadius: 15,
+    cooldown: 0.32,
+    reachBonus: 6,
+    sound: 'hit_light',
+  },
+  sling_ring: {
+    damage: 9,
+    knockback: 310,
+    hitRadius: 15,
+    cooldown: 0.32,
+    reachBonus: 8,
+    sound: 'portal',
+  },
+  watergun_tritank: {
+    damage: 8,
+    knockback: 290,
+    hitRadius: 15,
+    cooldown: 0.32,
+    reachBonus: 8,
+    sound: 'water_splash',
+  },
+  watergun_vortex: {
+    damage: 8,
+    knockback: 295,
+    hitRadius: 15,
+    cooldown: 0.32,
+    reachBonus: 8,
+    sound: 'water_splash',
+  },
+};
+
 export function createWeaponState(player: PlayerState, weaponId: WeaponId): void {
   player.weaponId = weaponId;
   player.attackCooldown = 0;
@@ -353,7 +516,8 @@ export function createWeaponState(player: PlayerState, weaponId: WeaponId): void
   player.status.grappleTimer = 0;
   player.status.unoMode = 'normal';
   player.status.savedWeaponId = null;
-  player.status.jumpsRemaining = weaponId === 'hawkman_mace' ? 3 : 2;
+  player.status.jumpsRemaining = weaponId === 'hawkman_mace' ? 4 : DEFAULT_MAX_JUMPS;
+  player.status.jumpCooldown = 0;
   player.status.ringAngles =
     weaponId === 'ten_rings'
       ? Array.from({ length: 10 }, (_, i) => (i / 10) * Math.PI * 2)
@@ -845,6 +1009,274 @@ function updateDynamicWeaponProps(state: GameState, dt: number): void {
   }
 }
 
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq <= 1e-8) {
+    return Math.hypot(px - ax, py - ay);
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / lenSq));
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+}
+
+function cross2D(
+  ox: number,
+  oy: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  return (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
+}
+
+function segmentToSegmentDist(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number
+): number {
+  const d1 = cross2D(cx, cy, dx, dy, ax, ay);
+  const d2 = cross2D(cx, cy, dx, dy, bx, by);
+  const d3 = cross2D(ax, ay, bx, by, cx, cy);
+  const d4 = cross2D(ax, ay, bx, by, dx, dy);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return 0;
+  }
+  return Math.min(
+    pointToSegmentDist(ax, ay, cx, cy, dx, dy),
+    pointToSegmentDist(bx, by, cx, cy, dx, dy),
+    pointToSegmentDist(cx, cy, ax, ay, bx, by),
+    pointToSegmentDist(dx, dy, ax, ay, bx, by)
+  );
+}
+
+export function updateWeaponMeleeCollisions(
+  state: GameState,
+  dt: number,
+  ctxFactory: (player: PlayerState) => WeaponActionContext
+): void {
+  const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+
+  for (const player of state.players) {
+    if (!player.alive) continue;
+
+    if (!player.custom) {
+      player.custom = {};
+    }
+    const custom = player.custom;
+
+    // Decrement per-target melee contact cooldowns even while temporarily unable to strike
+    for (const key of Object.keys(custom)) {
+      if (key.startsWith('meleeHitCd_')) {
+        const next = Number(custom[key]) - safeDt;
+        if (!Number.isFinite(next) || next <= 0) {
+          delete custom[key];
+        } else {
+          custom[key] = next;
+        }
+      }
+    }
+
+    const hand = player.rig.handR;
+    const tip = player.rig.weaponTip;
+    const hasHand = Number.isFinite(hand.x) && Number.isFinite(hand.y);
+    const hasTip = Number.isFinite(tip.x) && Number.isFinite(tip.y);
+    const handX = hasHand ? hand.x : player.x;
+    const handY = hasHand ? hand.y : player.y - 8;
+    const tipX = hasTip ? tip.x : handX + Math.cos(player.aimAngle) * 24;
+    const tipY = hasTip ? tip.y : handY + Math.sin(player.aimAngle) * 24;
+
+    const rawPrevX = Number(custom.prevTipX);
+    const rawPrevY = Number(custom.prevTipY);
+    const prevTipX = Number.isFinite(rawPrevX) ? rawPrevX : tipX;
+    const prevTipY = Number.isFinite(rawPrevY) ? rawPrevY : tipY;
+
+    const skip =
+      player.status.frozenTimer > 0 ||
+      player.status.bubbledTimer > 0 ||
+      (player.weaponId === 'cap_shield' && player.status.shieldOut) ||
+      (player.weaponId === 'stormbreaker' && player.status.axeOut);
+
+    if (!skip) {
+      const profile = WEAPON_MELEE_PROFILES[player.weaponId];
+      const meta = WEAPON_META[player.weaponId];
+      const sx = tipX - handX;
+      const sy = tipY - handY;
+      const segLen = Math.hypot(sx, sy);
+      const ux = segLen > 1e-3 ? sx / segLen : Math.cos(player.aimAngle);
+      const uy = segLen > 1e-3 ? sy / segLen : Math.sin(player.aimAngle);
+      const reachBonus = Math.max(0, profile.reachBonus);
+      const endX = (segLen > 1e-3 ? tipX : handX) + ux * reachBonus;
+      const endY = (segLen > 1e-3 ? tipY : handY) + uy * reachBonus;
+
+      const tipVx = safeDt > 1e-4 ? (tipX - prevTipX) / safeDt : 0;
+      const tipVy = safeDt > 1e-4 ? (tipY - prevTipY) / safeDt : 0;
+      const tipSpeed = Math.hypot(tipVx, tipVy);
+
+      const pantherDomainActive =
+        player.weaponId === 'panther_claws' &&
+        isDomainActive(state, 'panther_claws') &&
+        state.activeDomain?.casterId === player.id;
+      const mjolnirDomainActive =
+        player.weaponId === 'mjolnir' &&
+        isDomainActive(state, 'mjolnir') &&
+        state.activeDomain?.casterId === player.id;
+
+      const ctx = ctxFactory(player);
+
+      for (const enemy of state.players) {
+        if (!enemy.alive || isFriendlyTarget(state, player.id, enemy)) continue;
+
+        const cdKey = `meleeHitCd_${enemy.id}`;
+        if (Number(custom[cdKey] ?? 0) > 0) continue;
+
+        const dist = segmentToSegmentDist(
+          handX,
+          handY,
+          endX,
+          endY,
+          enemy.x,
+          enemy.y - 26,
+          enemy.x,
+          enemy.y + 22
+        );
+        if (dist > enemy.radius + profile.hitRadius) continue;
+
+        let dirX: number;
+        let dirY: number;
+        if (tipSpeed > 90 && Number.isFinite(tipSpeed)) {
+          dirX = tipVx / tipSpeed;
+          dirY = tipVy / tipSpeed;
+        } else {
+          const toX = enemy.x - player.x;
+          const toY = enemy.y - player.y;
+          const toDist = Math.hypot(toX, toY);
+          if (toDist > 1e-3) {
+            dirX = toX / toDist;
+            dirY = toY / toDist;
+          } else {
+            dirX = player.facing;
+            dirY = 0;
+          }
+        }
+
+        let kx = dirX * profile.knockback;
+        let ky = Math.min(-150, dirY * profile.knockback * 0.45 - 175);
+
+        if (pantherDomainActive) {
+          const ox = enemy.x - player.x;
+          const oy = enemy.y - player.y;
+          const od = Math.hypot(ox, oy);
+          const outX = od > 1e-3 ? ox / od : player.facing;
+          const outY = od > 1e-3 ? oy / od : -0.25;
+          kx += outX * 160;
+          ky += outY * 160 * 0.45;
+        }
+
+        const dealt = ctx.dealDamage(
+          enemy,
+          profile.damage,
+          kx,
+          ky,
+          player.id,
+          `melee_contact_${player.weaponId}`
+        );
+
+        if (dealt) {
+          custom[cdKey] = profile.cooldown;
+          ctx.spawnParticles(enemy.x, enemy.y - 4, 8, 'spark', meta.glowColor, {
+            size: 5,
+            additive: true,
+          });
+          ctx.emitSound({
+            type: profile.sound,
+            volume: profile.damage >= 15 ? 0.84 : 0.65,
+            pitch: 0.96 + (player.id % 3) * 0.05,
+            x: enemy.x,
+          });
+
+          if (player.weaponId === 'uno_deck') {
+            const isRainbow =
+              player.status.unoMode === 'rainbow' || player.status.unoColor === 'rainbow';
+            const heldColor = isRainbow ? 'rainbow' : player.status.unoColor;
+            const miniArc: MeleeArc = {
+              id: `contact_uno_${player.id}_${enemy.id}`,
+              ownerId: player.id,
+              weaponId: 'uno_deck',
+              x: player.x,
+              y: player.y - 6,
+              angle: player.aimAngle,
+              radius: profile.hitRadius,
+              arcSpan: 1,
+              damage: profile.damage,
+              knockback: profile.knockback,
+              life: 0.1,
+              maxLife: 0.1,
+              color: meta.color,
+              glowColor: meta.glowColor,
+              hitIds: [enemy.id],
+              kind: isRainbow ? 'uno_rainbow_slash' : `uno_slash_${heldColor}`,
+            };
+            applyUnoMeleeBonus(ctx, miniArc, enemy);
+            if (isRainbow) {
+              // Ensure all 4 effects apply on rainbow contact (applyUnoMeleeBonus omits frost)
+              enemy.status.frozenTimer = Math.max(enemy.status.frozenTimer, 0.25);
+            }
+          } else if (mjolnirDomainActive) {
+            enemy.status.pinnedTimer = Math.max(enemy.status.pinnedTimer, 1.5);
+          } else if (player.weaponId === 'fantasy_scythe') {
+            enemy.status.frozenTimer = Math.max(enemy.status.frozenTimer, 0.22);
+          } else if (player.weaponId === 'fantasy_battleaxe') {
+            enemy.status.burnTimer = Math.max(enemy.status.burnTimer, 1.3);
+            enemy.status.burnOwnerId = player.id;
+          } else if (pantherDomainActive) {
+            ctx.spawnParticles(enemy.x, enemy.y, 1, 'ring', '#e879f9', {
+              size: 74,
+              life: 0.3,
+              maxLife: 0.3,
+              additive: true,
+            });
+            for (let k = 0; k < 10; k++) {
+              const a = (k / 10) * Math.PI * 2;
+              ctx.spawnParticles(
+                enemy.x,
+                enemy.y,
+                1,
+                'spark',
+                k % 2 === 0 ? '#a855f7' : '#f0abfc',
+                {
+                  vx: Math.cos(a) * 290,
+                  vy: Math.sin(a) * 290,
+                  size: 5,
+                  life: 0.28,
+                  maxLife: 0.28,
+                  additive: true,
+                }
+              );
+            }
+          }
+        }
+      }
+    }
+
+    custom.prevTipX = tipX;
+    custom.prevTipY = tipY;
+  }
+}
+
 export function updateWeapons(
   state: GameState,
   dt: number,
@@ -906,5 +1338,6 @@ export function updateWeapons(
 
   updateMeleeArcs(state, dt, ctxFactory);
   updateProjectiles(state, dt, ctxFactory);
+  updateWeaponMeleeCollisions(state, dt, ctxFactory);
   updateDynamicWeaponProps(state, dt);
 }

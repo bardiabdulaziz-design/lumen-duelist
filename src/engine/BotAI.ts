@@ -1,4 +1,4 @@
-import { DOMAIN_MAX_CHARGE, PLAYER_MOVE_SPEED, WORLD_HEIGHT, WORLD_WIDTH } from '../constants';
+import { DOMAIN_MAX_CHARGE, JUMP_COOLDOWN_SEC, WORLD_HEIGHT, WORLD_WIDTH } from '../constants';
 import type { GameState, Platform, PlayerState, WeaponId } from '../types';
 
 interface BotMemory {
@@ -248,12 +248,16 @@ export function updateBotInput(player: PlayerState, state: GameState, dt: number
       const dx = sc.x - player.x;
       if (Math.abs(dx) > 18) moveX = Math.sign(dx);
       if (player.y > safePlat.y - 10 || onCrumbling || dangerLow) {
-        wantJump = true;
+        if (player.grounded || player.coyoteTimer > 0 || player.vy > -120 || (dangerLow && player.y > hazardTopY - 70)) {
+          wantJump = true;
+        }
         wantHoldJump = true;
       }
     } else {
       moveX = Math.sign(WORLD_WIDTH * 0.5 - player.x) || 1;
-      wantJump = true;
+      if (player.grounded || player.coyoteTimer > 0 || player.vy > -120 || (dangerLow && player.y > hazardTopY - 70)) {
+        wantJump = true;
+      }
       wantHoldJump = true;
     }
 
@@ -271,13 +275,19 @@ export function updateBotInput(player: PlayerState, state: GameState, dt: number
     const dist = Math.hypot(dx, dy);
     const range = desiredRange(player.weaponId);
 
+    const canAirChase =
+      player.grounded ||
+      player.coyoteTimer > 0 ||
+      (player.vy > -120 &&
+        player.status.jumpsRemaining > (isEasy || dy < -190 ? 0 : 1));
+
     if (isHard && dist > range.max * 0.85) {
       // Aggressive approach + chase vertically
       moveX = Math.sign(dx);
-      if (dy < -85) wantJump = true;
+      if (dy < -105 && canAirChase) wantJump = true;
     } else if (dist > range.max) {
       moveX = Math.sign(dx);
-      if (dy < -110) wantJump = true;
+      if (dy < -130 && canAirChase) wantJump = true;
     } else if (dist < range.min) {
       // Kite back for ranged weapons or micro-strafe for melee
       if (isMeleePreferred(player.weaponId)) {
@@ -288,7 +298,7 @@ export function updateBotInput(player: PlayerState, state: GameState, dt: number
     } else {
       // Maintain ideal band with lively strafing
       moveX = mem.strafeDir * (isHard ? 0.95 : 0.65);
-      if (dy < -120 && Math.random() < (isHard ? 0.08 : 0.025)) {
+      if (dy < -135 && canAirChase && Math.random() < (isHard ? 0.08 : 0.025)) {
         wantJump = true;
       }
     }
@@ -328,14 +338,26 @@ export function updateBotInput(player: PlayerState, state: GameState, dt: number
 
   // Flip horizontal input back if confused by Reverse card? Bots still try to play authentically
   inp.moveX = clamp(moveX, -1, 1);
-  inp.moveY = wantDrop ? 1 : wantJump ? -0.8 : 0;
+  inp.moveY = wantDrop ? 1 : wantHoldJump ? -0.8 : 0;
   inp.dropThrough = wantDrop;
 
-  if (wantJump && mem.jumpCooldown <= 0) {
+  const inHawkDomain =
+    state.activeDomain?.weaponId === 'hawkman_mace' &&
+    state.activeDomain.casterId === player.id;
+  const engineJumpReady = (player.status.jumpCooldown ?? 0) <= 0;
+  const hazardUrgent = dangerLow && player.y > hazardTopY - 70 && player.vy > -200;
+  const airJumpAllowed =
+    player.grounded ||
+    player.coyoteTimer > 0 ||
+    (player.status.jumpsRemaining > 0 && (player.vy > -120 || hazardUrgent)) ||
+    (inHawkDomain && player.vy > -100);
+
+  if (wantJump && mem.jumpCooldown <= 0 && engineJumpReady && airJumpAllowed) {
     inp.jumpPressed = true;
-    mem.jumpCooldown = isHard ? 0.19 : isEasy ? 0.45 : 0.28;
+    const baseCd = inHawkDomain ? 0.18 : JUMP_COOLDOWN_SEC;
+    mem.jumpCooldown = isHard ? baseCd : isEasy ? baseCd + 0.2 : baseCd + 0.06;
   }
-  inp.jumpHeld = wantHoldJump || (wantJump && player.vy < 0);
+  inp.jumpHeld = wantHoldJump || (!player.grounded && wantJump && player.vy < 0);
 
   // 3) Strict joystick aim output (aimX/aimY/aimActive/aimMagnitude)
   if (target) {

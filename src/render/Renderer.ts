@@ -142,7 +142,7 @@ export class Renderer {
     renderDomainBack(ctx, state, false);
     if (emissiveCtx) renderDomainBack(emissiveCtx, state, true);
 
-    // 3. L4 Terrain, platforms, rotating wheel, updrafts, lanterns, animated fluids.
+    // 3. L4 Terrain, platforms, rotating cage wheel, updrafts, animated fluids.
     this.terrain.renderTerrain(ctx, emissiveCtx, state, script, state.time);
 
     // 4. Active melee arcs & projectiles.
@@ -171,14 +171,23 @@ export class Renderer {
     ctx.restore();
     if (emissiveCtx) emissiveCtx.restore();
 
-    // 8. L5 Foreground darkened corner botanical silhouettes framing arena.
-    this.background.renderForeground(ctx, script, w, h, state.camera, state.time, state.windMultiplier || 1);
+    // 8. L5 Foreground framing silhouettes (Domain Expansion only for clean daytime clarity).
+    this.background.renderForeground(
+      ctx,
+      script,
+      w,
+      h,
+      state.camera,
+      state.time,
+      state.windMultiplier || 1,
+      state.activeDomain !== null,
+    );
 
-    // 9. Multi-pass soft additive bioluminescent bloom!
-    const bloomIntensity = state.activeDomain ? 0.96 : 0.82;
+    // 9. Crisp minimal accent bloom in normal play; dramatic radiant bloom during Domains!
+    const bloomIntensity = state.activeDomain ? 0.92 : 0.18;
     this.bloom.composite(ctx, w, h, bloomIntensity, state.settings.reducedMotion);
 
-    // 10. Subtle radial twilight vignette + domain activation flash.
+    // 10. Dramatic radial vignette only during Domain Expansion + crisp activation flash.
     this.drawVignetteAndFlash(ctx, w, h, script.skyTop, state);
 
     // 11. JJK crisp screen-space Domain Expansion cut-in banner (kept razor sharp, un-bloomed!).
@@ -252,12 +261,14 @@ export class Renderer {
     skyTop: string,
     state: GameState,
   ): void {
-    const outerR = Math.hypot(w, h) * 0.56;
-    const vg = ctx.createRadialGradient(w * 0.5, h * 0.5, outerR * 0.42, w * 0.5, h * 0.5, outerR);
-    vg.addColorStop(0, 'rgba(0,0,0,0)');
-    vg.addColorStop(1, hexToRgba(skyTop, 0.44));
-    ctx.fillStyle = vg;
-    ctx.fillRect(0, 0, w, h);
+    if (state.activeDomain) {
+      const outerR = Math.hypot(w, h) * 0.56;
+      const vg = ctx.createRadialGradient(w * 0.5, h * 0.5, outerR * 0.42, w * 0.5, h * 0.5, outerR);
+      vg.addColorStop(0, 'rgba(0,0,0,0)');
+      vg.addColorStop(1, hexToRgba(skyTop, 0.48));
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, w, h);
+    }
 
     if (state.prevDomainFlash > 0.01) {
       const flashAlpha = Math.min(

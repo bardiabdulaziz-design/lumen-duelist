@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_MAX_JUMPS,
   DOMAIN_DMG_DEALT_RATE,
   DOMAIN_DMG_TAKEN_RATE,
   DOMAIN_KO_BONUS,
   FIXED_DT,
+  GRAVITY_FALL,
+  GRAVITY_RISE,
+  JUMP_COOLDOWN_SEC,
+  PLAYER_JUMP_SPEED,
+  PLAYER_MOVE_SPEED,
+  TERMINAL_FALL_VELOCITY,
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from '../constants';
-import { createDefaultSettings, createInitialGameState } from '../engine/GameLoop';
+import { GameLoop, createDefaultSettings, createInitialGameState } from '../engine/GameLoop';
 import { applyDamage, stepPlayerPhysics } from '../engine/Physics';
 import { createStickmanRig, solveTwoBoneIK, updateStickmanRig } from '../engine/StickmanRig';
 import { updateMapSimulation } from '../maps/mapSimulation';
@@ -326,5 +333,275 @@ describe('Hazards, ring-out & applyDamage', () => {
     applyDamage(state, victim2, 10, 0, -50, attacker2.id, 'finisher');
     expect(victim2.alive).toBe(false);
     expect(attacker2.domainCharge).toBeCloseTo(10 * DOMAIN_DMG_DEALT_RATE + DOMAIN_KO_BONUS, 4);
+  });
+});
+
+describe('v2 Movement, Triple Jump, Live Settings & Endless Mode', () => {
+  it('lets players walk right through each other with zero horizontal pushback/separation', () => {
+    const state = makePlayingState('nibel_canopy');
+    const [p1, p2] = state.players;
+    const plat = state.platforms.find((p) => p.w > 300) ?? state.platforms[0];
+    expect(plat).toBeDefined();
+    if (!plat) return;
+
+    const standY = plat.y - p1.height * 0.5;
+    p1.x = plat.x + plat.w * 0.5 - 40;
+    p1.y = standY;
+    p1.grounded = true;
+    p1.vx = 0;
+    p1.vy = 0;
+
+    p2.x = plat.x + plat.w * 0.5;
+    p2.y = standY;
+    p2.grounded = true;
+    p2.vx = 0;
+    p2.vy = 0;
+
+    const p2StartX = p2.x;
+    p1.input.moveX = 1;
+    p2.input.moveX = 0;
+
+    for (let i = 0; i < 20; i++) {
+      state.time += FIXED_DT;
+      stepPlayerPhysics(p1, state, FIXED_DT, () => {}, () => {});
+      stepPlayerPhysics(p2, state, FIXED_DT, () => {}, () => {});
+    }
+
+    // p1 walked completely past p2 while stationary p2 stayed at exact start X
+    expect(p1.x).toBeGreaterThan(p2StartX + 40);
+    expect(p2.x).toBeCloseTo(p2StartX, 6);
+    expect(p2.vx).toBe(0);
+  });
+
+  it('uses higher jump impulse, slower asymmetric fall, terminal cap <= 650, and NO jump-cut brake', () => {
+    expect(PLAYER_JUMP_SPEED).toBe(840);
+    expect(GRAVITY_FALL).toBeLessThan(GRAVITY_RISE);
+    expect(TERMINAL_FALL_VELOCITY).toBeLessThanOrEqual(650);
+
+    const state = makePlayingState('nibel_canopy');
+    state.platforms = [];
+    const p = state.players[0];
+    p.x = WORLD_WIDTH * 0.5;
+    p.y = 400;
+    p.vx = 0;
+    p.vy = 0;
+    p.grounded = true;
+    p.status.jumpCooldown = 0;
+    p.input.jumpPressed = true;
+    p.input.jumpHeld = false; // explicitly released immediately!
+
+    stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    const afterFirstTickVy = p.vy;
+    expect(afterFirstTickVy).toBeCloseTo(-PLAYER_JUMP_SPEED + GRAVITY_RISE * FIXED_DT, 1);
+
+    // Advance 6 more ticks with jumpHeld = false; must only decelerate by GRAVITY_RISE, NOT jump-cut brake
+    p.input.jumpPressed = false;
+    for (let i = 0; i < 6; i++) {
+      stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    }
+    const expectedVyNoCut = -PLAYER_JUMP_SPEED + GRAVITY_RISE * FIXED_DT * 7;
+    expect(p.vy).toBeCloseTo(expectedVyNoCut, 1);
+
+    // Let player fall for many ticks and verify fall speed is capped <= 650
+    for (let i = 0; i < 240; i++) {
+      p.y = 200; // keep away from void KO
+      stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    }
+    expect(p.vy).toBeLessThanOrEqual(650);
+    expect(p.vy).toBeCloseTo(TERMINAL_FALL_VELOCITY, 1);
+  });
+
+  it('supports triple jump (ground + 2 air), enforces 0.28s anti-spam cooldown, blocks 4th jump until landing, and gives Hawkman 4 jumps', () => {
+    const state = makePlayingState('nibel_canopy');
+    const plat = state.platforms.find((p) => p.w > 300) ?? state.platforms[0];
+    const p = state.players[0];
+    p.weaponId = 'uno_deck';
+    p.x = plat.x + plat.w * 0.5;
+    p.y = plat.y - p.height * 0.5;
+    p.vx = 0;
+    p.vy = 0;
+    p.grounded = true;
+    p.status.jumpsRemaining = DEFAULT_MAX_JUMPS;
+    p.status.jumpCooldown = 0;
+
+    // Jump 1 (ground)
+    p.input.jumpPressed = true;
+    stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    expect(p.vy).toBeLessThan(-700);
+    expect(p.status.jumpsRemaining).toBe(2);
+    expect(p.status.jumpCooldown).toBeGreaterThan(0.2);
+
+    // Immediate next-frame spam MUST be blocked by jumpCooldown
+    p.vy = 50;
+    p.input.jumpPressed = true;
+    stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    expect(p.vy).toBeGreaterThan(0);
+    expect(p.status.jumpsRemaining).toBe(2);
+
+    // Wait out 0.28s cooldown -> Jump 2 (1st air jump)
+    p.input.jumpPressed = false;
+    for (let i = 0; i < Math.ceil(JUMP_COOLDOWN_SEC / FIXED_DT) + 1; i++) {
+      p.y = 320;
+      stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    }
+    p.vy = 100;
+    p.input.jumpPressed = true;
+    stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    expect(p.vy).toBeLessThan(-650);
+    expect(p.status.jumpsRemaining).toBe(1);
+
+    // Wait out cooldown -> Jump 3 (2nd air jump)
+    p.input.jumpPressed = false;
+    for (let i = 0; i < Math.ceil(JUMP_COOLDOWN_SEC / FIXED_DT) + 1; i++) {
+      p.y = 320;
+      stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    }
+    p.vy = 100;
+    p.input.jumpPressed = true;
+    stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    expect(p.vy).toBeLessThan(-600);
+    expect(p.status.jumpsRemaining).toBe(0);
+
+    // Wait out cooldown -> 4th mid-air jump MUST be blocked
+    p.input.jumpPressed = false;
+    for (let i = 0; i < Math.ceil(JUMP_COOLDOWN_SEC / FIXED_DT) + 1; i++) {
+      p.y = 320;
+      stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    }
+    p.vy = 120;
+    p.input.jumpPressed = true;
+    stepPlayerPhysics(p, state, FIXED_DT, () => {}, () => {});
+    expect(p.vy).toBeGreaterThan(0);
+    expect(p.status.jumpsRemaining).toBe(0);
+
+    // Hawkman gets 4 total jumps (1 ground + 3 air)
+    const hawk = state.players[1];
+    hawk.weaponId = 'hawkman_mace';
+    hawk.x = plat.x + plat.w * 0.5;
+    hawk.y = plat.y - hawk.height * 0.5;
+    hawk.grounded = true;
+    hawk.vy = 0;
+    hawk.status.jumpsRemaining = 4;
+    hawk.status.jumpCooldown = 0;
+
+    let hawkJumpsExecuted = 0;
+    for (let j = 0; j < 5; j++) {
+      hawk.vy = 100;
+      hawk.input.jumpPressed = true;
+      stepPlayerPhysics(hawk, state, FIXED_DT, () => {}, () => {});
+      if (hawk.vy < -500) hawkJumpsExecuted += 1;
+      hawk.input.jumpPressed = false;
+      for (let i = 0; i < Math.ceil(JUMP_COOLDOWN_SEC / FIXED_DT) + 1; i++) {
+        hawk.y = 320;
+        stepPlayerPhysics(hawk, state, FIXED_DT, () => {}, () => {});
+      }
+    }
+    expect(hawkJumpsExecuted).toBe(4);
+    expect(hawk.status.jumpsRemaining).toBe(0);
+  });
+
+  it('applies live settings (maxHp scaling, moveSpeedScale, jumpHeightScale, fallSpeedScale, knockbackScale)', () => {
+    const settings = createDefaultSettings();
+    const state = createInitialGameState(settings);
+    const loop = new GameLoop(state);
+    loop.startMatch(settings);
+    loop.state.phase = 'playing';
+
+    // Proportional maxHp scaling
+    const p0 = loop.state.players[0];
+    const p1 = loop.state.players[1];
+    p0.hp = 50; // 50%
+    p1.hp = 100; // 100%
+    loop.updateSettings({ maxHp: 200 });
+    expect(p0.maxHp).toBe(200);
+    expect(p0.hp).toBe(100);
+    expect(p1.maxHp).toBe(200);
+    expect(p1.hp).toBe(200);
+
+    // moveSpeedScale
+    loop.state.platforms = [];
+    loop.updateSettings({ moveSpeedScale: 1.5 });
+    p0.x = 400;
+    p0.y = 400;
+    p0.vx = 0;
+    p0.grounded = true;
+    p0.input.moveX = 1;
+    for (let i = 0; i < 60; i++) {
+      stepPlayerPhysics(p0, loop.state, FIXED_DT, () => {}, () => {});
+    }
+    expect(p0.vx).toBeCloseTo(PLAYER_MOVE_SPEED * 1.5, 1);
+
+    // jumpHeightScale
+    loop.updateSettings({ jumpHeightScale: 1.4, fallSpeedScale: 0.6 });
+    p0.x = WORLD_WIDTH * 0.5;
+    p0.y = 400;
+    p0.input.moveX = 0;
+    p0.vx = 0;
+    p0.grounded = true;
+    p0.vy = 0;
+    p0.status.jumpCooldown = 0;
+    p0.input.jumpPressed = true;
+    stepPlayerPhysics(p0, loop.state, FIXED_DT, () => {}, () => {});
+    expect(p0.vy).toBeLessThan(-PLAYER_JUMP_SPEED * 1.3);
+
+    // fallSpeedScale caps terminal velocity proportionally
+    p0.input.jumpPressed = false;
+    for (let i = 0; i < 260; i++) {
+      p0.x = WORLD_WIDTH * 0.5;
+      p0.y = 200;
+      stepPlayerPhysics(p0, loop.state, FIXED_DT, () => {}, () => {});
+    }
+    expect(p0.vy).toBeCloseTo(TERMINAL_FALL_VELOCITY * 0.6, 1);
+
+    // knockbackScale
+    p0.vx = 0;
+    p0.vy = 0;
+    p0.status.invulnTimer = 0;
+    loop.updateSettings({ knockbackScale: 1.0 });
+    applyDamage(loop.state, p0, 10, 200, 0, p1.id, 'kb_base');
+    const baseVx = p0.vx;
+
+    p0.vx = 0;
+    p0.vy = 0;
+    p0.status.invulnTimer = 0;
+    loop.updateSettings({ knockbackScale: 2.0 });
+    applyDamage(loop.state, p0, 10, 200, 0, p1.id, 'kb_scaled');
+    expect(p0.vx).toBeCloseTo(baseVx * 2, 1);
+  });
+
+  it('defaults to Endless mode (bestOf: 0) and loops round_over -> countdown -> playing forever without match_over', () => {
+    const settings = createDefaultSettings();
+    expect(settings.bestOf).toBe(0);
+
+    const state = createInitialGameState(settings);
+    const loop = new GameLoop(state);
+    loop.startMatch(settings);
+    expect(loop.state.phase).toBe('countdown');
+    expect(loop.state.roundNumber).toBe(1);
+
+    for (let round = 1; round <= 4; round++) {
+      // Advance countdown -> playing
+      for (let i = 0; i < 240 && loop.state.phase === 'countdown'; i++) {
+        loop.step(FIXED_DT);
+      }
+      expect(loop.state.phase).toBe('playing');
+      expect(loop.state.roundNumber).toBe(round);
+
+      // Leave only player 0 alive to trigger round_over
+      for (let k = 1; k < loop.state.players.length; k++) {
+        loop.state.players[k].alive = false;
+        loop.state.players[k].hp = 0;
+      }
+      loop.step(FIXED_DT);
+      expect(loop.state.phase).toBe('round_over');
+      expect(loop.state.players[0].roundsWon).toBe(round);
+
+      // Advance through round_over -> must transition to countdown for next round, never match_over
+      for (let i = 0; i < 180 && loop.state.phase === 'round_over'; i++) {
+        loop.step(FIXED_DT);
+      }
+      expect(loop.state.phase).toBe('countdown');
+      expect(loop.state.roundNumber).toBe(round + 1);
+    }
   });
 });

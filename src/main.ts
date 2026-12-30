@@ -1,6 +1,13 @@
 import './ui/styles.css';
 
-import { ALL_MAP_IDS, ALL_WEAPON_IDS, DOMAIN_MAX_CHARGE, MAX_FRAME_DT } from './constants';
+import {
+  ALL_MAP_IDS,
+  ALL_WEAPON_IDS,
+  DEFAULT_JUMP_HOLD_TIME,
+  DOMAIN_MAX_CHARGE,
+  MAX_FRAME_DT,
+  PLAYER_MAX_HP,
+} from './constants';
 import {
   activateDomain,
   endActiveDomain,
@@ -50,7 +57,12 @@ declare global {
   }
 }
 
-const STORAGE_KEY = 'lumen_duelist_settings_v1';
+const STORAGE_KEY = 'lumen_duelist_settings_v2';
+
+function clampNum(val: unknown, min: number, max: number, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, val));
+}
 
 function loadSavedSettings(): MatchSettings {
   const defaults = createDefaultSettings();
@@ -78,18 +90,18 @@ function loadSavedSettings(): MatchSettings {
           ? parsed.abilityTriggerMode
           : defaults.abilityTriggerMode,
       leftyMode: typeof parsed.leftyMode === 'boolean' ? parsed.leftyMode : defaults.leftyMode,
-      sfxVolume:
-        typeof parsed.sfxVolume === 'number' && Number.isFinite(parsed.sfxVolume)
-          ? Math.max(0, Math.min(1, parsed.sfxVolume))
-          : defaults.sfxVolume,
-      ambientVolume:
-        typeof parsed.ambientVolume === 'number' && Number.isFinite(parsed.ambientVolume)
-          ? Math.max(0, Math.min(1, parsed.ambientVolume))
-          : defaults.ambientVolume,
+      sfxVolume: clampNum(parsed.sfxVolume, 0, 1, defaults.sfxVolume),
+      ambientVolume: clampNum(parsed.ambientVolume, 0, 1, defaults.ambientVolume),
       reducedMotion:
         typeof parsed.reducedMotion === 'boolean' ? parsed.reducedMotion : defaults.reducedMotion,
       showAimArc: typeof parsed.showAimArc === 'boolean' ? parsed.showAimArc : defaults.showAimArc,
       showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : defaults.showFps,
+      maxHp: Math.round(clampNum(parsed.maxHp, 50, 300, defaults.maxHp)),
+      moveSpeedScale: clampNum(parsed.moveSpeedScale, 0.5, 2.0, defaults.moveSpeedScale),
+      jumpHeightScale: clampNum(parsed.jumpHeightScale, 0.6, 1.8, defaults.jumpHeightScale),
+      fallSpeedScale: clampNum(parsed.fallSpeedScale, 0.4, 1.6, defaults.fallSpeedScale),
+      jumpHoldTime: clampNum(parsed.jumpHoldTime, 0.1, 1.5, defaults.jumpHoldTime),
+      knockbackScale: clampNum(parsed.knockbackScale, 0.5, 2.0, defaults.knockbackScale),
       slots: defaults.slots,
     };
 
@@ -206,18 +218,30 @@ function bootstrap(): void {
   keyboardInput.attach();
 
   let currentMapForAudio: MapId = initialState.currentMapId;
-  let audioUnlocked = false;
+  let ambientStarted = false;
 
   const unlockAudio = (): void => {
-    if (audioUnlocked) return;
-    audioUnlocked = true;
-    sound.unlock();
-    sound.startAmbient(gameLoop.getState().currentMapId);
+    if (!sound.isRunning()) {
+      sound.unlock();
+    }
+    if (!ambientStarted && sound.isRunning()) {
+      ambientStarted = true;
+      sound.startAmbient(gameLoop.getState().currentMapId);
+    }
   };
 
-  window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
-  window.addEventListener('touchstart', unlockAudio, { once: true, passive: true });
-  window.addEventListener('keydown', unlockAudio, { once: true, passive: true });
+  const audioUnlockEvents = [
+    'touchstart',
+    'touchend',
+    'pointerdown',
+    'pointerup',
+    'click',
+    'keydown',
+  ] as const;
+  const audioListenerOpts: AddEventListenerOptions = { capture: true, passive: true };
+  for (const ev of audioUnlockEvents) {
+    window.addEventListener(ev, unlockAudio, audioListenerOpts);
+  }
 
   const syncReducedMotion = (reduced: boolean): void => {
     appEl.classList.toggle('reduced-motion', reduced);
@@ -245,8 +269,11 @@ function bootstrap(): void {
     onStateChange: (state) => {
       if (state.currentMapId !== currentMapForAudio) {
         currentMapForAudio = state.currentMapId;
-        if (audioUnlocked) {
+        if (sound.isRunning()) {
+          ambientStarted = true;
           sound.startAmbient(currentMapForAudio);
+        } else {
+          ambientStarted = false;
         }
       }
       menuOverlay.render(state);
@@ -263,6 +290,25 @@ function bootstrap(): void {
   const playUiClick = (): void => {
     unlockAudio();
     sound.play({ type: 'ui_click', volume: 0.6 });
+  };
+
+  const applySettingsPatch = (patch: Partial<MatchSettings>): void => {
+    gameLoop.updateSettings(patch);
+    const s = gameLoop.getState().settings;
+    sound.setVolumes(s.sfxVolume, s.ambientVolume);
+    syncReducedMotion(s.reducedMotion);
+    saveSettings(s);
+  };
+
+  const resetTuningDefaults = (): void => {
+    applySettingsPatch({
+      maxHp: PLAYER_MAX_HP,
+      moveSpeedScale: 1.0,
+      jumpHeightScale: 1.0,
+      fallSpeedScale: 1.0,
+      jumpHoldTime: DEFAULT_JUMP_HOLD_TIME,
+      knockbackScale: 1.0,
+    });
   };
 
   const menuOverlay = new MenuOverlay(menuLayer, {
@@ -288,12 +334,9 @@ function bootstrap(): void {
       gameLoop.setPhase('menu');
     },
     onSettingsChange: (patch) => {
-      gameLoop.updateSettings(patch);
-      const s = gameLoop.getState().settings;
-      sound.setVolumes(s.sfxVolume, s.ambientVolume);
-      syncReducedMotion(s.reducedMotion);
-      saveSettings(s);
+      applySettingsPatch(patch);
     },
+    onResetTuning: resetTuningDefaults,
     onSlotChange: (slotIndex, patch) => {
       const cur = gameLoop.getState().settings.slots;
       const next = cur.map((slot, idx) =>
@@ -313,6 +356,10 @@ function bootstrap(): void {
     onRematch: () => gameLoop.startMatch(),
     onOpenSetup: () => gameLoop.setPhase('setup'),
     onMainMenu: () => gameLoop.setPhase('menu'),
+    onTuningChange: (patch) => {
+      applySettingsPatch(patch);
+    },
+    onResetTuning: resetTuningDefaults,
     onUiClick: playUiClick,
   });
 
@@ -336,12 +383,21 @@ function bootstrap(): void {
   let lastTs = 0;
   let rafId = 0;
 
-  document.addEventListener('visibilitychange', () => {
+  const handleVisibilityChange = (): void => {
     if (document.hidden) {
       lastTs = 0;
       keyboardInput.reset();
+    } else if (document.visibilityState === 'visible') {
+      sound.unlock();
+      if (!sound.isRunning()) {
+        ambientStarted = false;
+      } else if (!ambientStarted) {
+        ambientStarted = true;
+        sound.startAmbient(gameLoop.getState().currentMapId);
+      }
     }
-  });
+  };
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 
   menuOverlay.render(gameLoop.getState());
   hudOverlay.render(gameLoop.getState(), fps);
@@ -362,8 +418,8 @@ function bootstrap(): void {
 
     const state = gameLoop.getState();
 
-    // Sample multi-touch first, then merge active keyboard input without fighting touch.
-    touchInput.applyToPlayers(state);
+    // Sample multi-touch first (passing real clamped dt for hold-UP jump charging), then merge keyboard input.
+    touchInput.applyToPlayers(state, clampedDt);
     keyboardInput.applyToPlayers(state);
 
     const alpha = gameLoop.update(clampedDt);
@@ -393,8 +449,6 @@ function bootstrap(): void {
       menuOverlay.closeDialogs();
       saveSettings(nextSettings);
       gameLoop.startMatch(nextSettings);
-      // Skip countdown immediately for snappy automated inspection when desired?
-      // Leave phase as countdown or let tests advance; actually starting in playing makes instant QA screenshots sharp.
       if (gameLoop.getState().phase === 'countdown') {
         gameLoop.setPhase('playing');
       }
@@ -451,6 +505,10 @@ function bootstrap(): void {
       resizeObserver?.disconnect();
       window.removeEventListener('resize', handleResize);
       window.visualViewport?.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      for (const ev of audioUnlockEvents) {
+        window.removeEventListener(ev, unlockAudio, audioListenerOpts);
+      }
       touchInput.dispose();
       keyboardInput.dispose();
       menuOverlay.dispose();

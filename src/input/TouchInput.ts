@@ -1,5 +1,7 @@
 import {
+  DEFAULT_JUMP_HOLD_TIME,
   DOMAIN_MAX_CHARGE,
+  FIXED_DT,
   HAWKEYE_ARROWS,
   INFINITY_STONES,
   JOYSTICK_CANCEL_RADIUS,
@@ -28,6 +30,7 @@ export interface JoystickSnapshot {
   aimMagnitude: number;
   jumpHeld: boolean;
   jumpPressed: boolean;
+  jumpHoldProgress: number;
   primed: boolean;
   aimAngle: number;
 }
@@ -53,8 +56,9 @@ export class JoystickController {
   lastReleaseTime = -Infinity;
   lastTapTime = -Infinity;
   lastAimAngle = 0;
+  jumpHoldTimer = 0;
+  jumpHoldProgress = 0;
 
-  private prevJumpHeld = false;
   private jumpEdgePending = false;
   private downTime = -Infinity;
   private maxMagDuringHold = 0;
@@ -85,7 +89,8 @@ export class JoystickController {
     this.dx = 0;
     this.dy = 0;
     this.primed = false;
-    this.prevJumpHeld = false;
+    this.jumpHoldTimer = 0;
+    this.jumpHoldProgress = 0;
     this.jumpEdgePending = false;
     this.downTime = nowMs;
     this.maxMagDuringHold = 0;
@@ -129,13 +134,37 @@ export class JoystickController {
       this.primed = true;
     }
 
-    const jumpHeld = this.dy < JOYSTICK_JUMP_Y && mag > JOYSTICK_JUMP_MAG;
-    if (jumpHeld && !this.prevJumpHeld) {
-      this.jumpEdgePending = true;
-    }
-    this.prevJumpHeld = jumpHeld;
-
+    // Looking/aiming upward MUST NOT trigger an instant jump edge; jumps charge via tick().
     return true;
+  }
+
+  /**
+   * Advances the hold-UP jump charge timer so aiming briefly upward never jumps
+   * accidentally, while holding UP steadily queues jump #1, #2, #3 in sequence.
+   */
+  tick(dtSec: number, jumpHoldDurationSec = DEFAULT_JUMP_HOLD_TIME): void {
+    const safeDt = Math.max(0, Number.isFinite(dtSec) ? dtSec : 0);
+    const holdDur = Math.max(
+      0.05,
+      Number.isFinite(jumpHoldDurationSec) ? jumpHoldDurationSec : DEFAULT_JUMP_HOLD_TIME,
+    );
+
+    if (
+      this.activePointerId !== null &&
+      this.dy < JOYSTICK_JUMP_Y &&
+      this.getMagnitude() > JOYSTICK_JUMP_MAG
+    ) {
+      this.jumpHoldTimer += safeDt;
+      this.jumpHoldProgress = Math.min(1, this.jumpHoldTimer / holdDur);
+      if (this.jumpHoldTimer >= holdDur) {
+        this.jumpEdgePending = true;
+        this.jumpHoldTimer = 0;
+        this.jumpHoldProgress = 0;
+      }
+    } else {
+      this.jumpHoldTimer = Math.max(0, this.jumpHoldTimer - safeDt * 3.5);
+      this.jumpHoldProgress = Math.min(1, this.jumpHoldTimer / holdDur);
+    }
   }
 
   pointerUp(
@@ -200,7 +229,8 @@ export class JoystickController {
     this.dy = 0;
     this.pos = { x: this.origin.x, y: this.origin.y };
     this.primed = false;
-    this.prevJumpHeld = false;
+    this.jumpHoldTimer = 0;
+    this.jumpHoldProgress = 0;
     this.jumpEdgePending = false;
     this.maxMagDuringHold = 0;
 
@@ -216,7 +246,8 @@ export class JoystickController {
     this.dy = 0;
     this.pos = { x: this.origin.x, y: this.origin.y };
     this.primed = false;
-    this.prevJumpHeld = false;
+    this.jumpHoldTimer = 0;
+    this.jumpHoldProgress = 0;
     this.jumpEdgePending = false;
     this.maxMagDuringHold = 0;
   }
@@ -235,7 +266,8 @@ export class JoystickController {
     this.dy = 0;
     this.pos = { x: this.origin.x, y: this.origin.y };
     this.primed = false;
-    this.prevJumpHeld = false;
+    this.jumpHoldTimer = 0;
+    this.jumpHoldProgress = 0;
     this.jumpEdgePending = false;
     this.maxMagDuringHold = 0;
     this.lastTapTime = -Infinity;
@@ -257,6 +289,7 @@ export class JoystickController {
       aimMagnitude: active ? mag : 0,
       jumpHeld,
       jumpPressed: this.jumpEdgePending,
+      jumpHoldProgress: this.jumpHoldProgress,
       primed: this.primed,
       aimAngle: this.lastAimAngle,
     };
@@ -272,6 +305,7 @@ interface ClusterElements {
   pad: HTMLDivElement;
   primeRing: HTMLDivElement;
   cooldownArc: SVGCircleElement;
+  jumpHoldArc: SVGPathElement;
   thumb: HTMLDivElement;
   badge: HTMLDivElement;
   domainBtn: HTMLButtonElement;
@@ -287,7 +321,15 @@ interface ClusterElements {
   lastWeaponId: string;
 }
 
-const COOLDOWN_CIRCUMFERENCE = 2 * Math.PI * 52;
+const PAD_CENTER = 62;
+const COOLDOWN_RADIUS = 48;
+const COOLDOWN_CIRCUMFERENCE = 2 * Math.PI * COOLDOWN_RADIUS;
+const JUMP_ARC_RADIUS = 55;
+const JUMP_ARC_SPAN_DEG = 120;
+const JUMP_ARC_START_RAD = ((-90 - JUMP_ARC_SPAN_DEG / 2) * Math.PI) / 180;
+const JUMP_ARC_END_RAD = ((-90 + JUMP_ARC_SPAN_DEG / 2) * Math.PI) / 180;
+const JUMP_ARC_PATH = `M ${(PAD_CENTER + Math.cos(JUMP_ARC_START_RAD) * JUMP_ARC_RADIUS).toFixed(2)} ${(PAD_CENTER + Math.sin(JUMP_ARC_START_RAD) * JUMP_ARC_RADIUS).toFixed(2)} A ${JUMP_ARC_RADIUS} ${JUMP_ARC_RADIUS} 0 0 1 ${(PAD_CENTER + Math.cos(JUMP_ARC_END_RAD) * JUMP_ARC_RADIUS).toFixed(2)} ${(PAD_CENTER + Math.sin(JUMP_ARC_END_RAD) * JUMP_ARC_RADIUS).toFixed(2)}`;
+const JUMP_ARC_LENGTH = JUMP_ARC_RADIUS * ((JUMP_ARC_SPAN_DEG * Math.PI) / 180);
 const DOMAIN_CIRCUMFERENCE = 2 * Math.PI * 24;
 
 function resolveCorner(index: number, totalHumans: number, leftyMode: boolean): CornerSlot {
@@ -474,7 +516,8 @@ export class TouchInput {
       cluster.pendingAimAngle = null;
       cluster.domainPointerId = null;
       cluster.domainBtn.classList.remove('is-pressed');
-      cluster.root.classList.remove('is-primed', 'is-dragging');
+      cluster.root.classList.remove('is-primed', 'is-dragging', 'is-charging-jump');
+      cluster.jumpHoldArc.setAttribute('stroke-dashoffset', JUMP_ARC_LENGTH.toFixed(2));
       cluster.thumb.style.transform = 'translate3d(0px, 0px, 0px)';
     }
   }
@@ -496,43 +539,62 @@ export class TouchInput {
 
     const svgNS = 'http://www.w3.org/2000/svg';
     const ringSvg = document.createElementNS(svgNS, 'svg');
-    ringSvg.setAttribute('viewBox', '0 0 120 120');
+    ringSvg.setAttribute('viewBox', '0 0 124 124');
     ringSvg.setAttribute('class', 'ld-joystick-svg');
     ringSvg.setAttribute('aria-hidden', 'true');
 
-    // Subtle cardinal rune chevrons
-    const runes = document.createElementNS(svgNS, 'path');
-    runes.setAttribute(
-      'd',
-      'M60 12 L64 19 L56 19 Z M60 108 L64 101 L56 101 Z M12 60 L19 56 L19 64 Z M108 60 L101 56 L101 64 Z',
-    );
-    runes.setAttribute('class', 'ld-joystick-runes');
-    ringSvg.appendChild(runes);
-
-    // Deadzone / cancel inner guide ring
-    const cancelGuide = document.createElementNS(svgNS, 'circle');
-    cancelGuide.setAttribute('cx', '60');
-    cancelGuide.setAttribute('cy', '60');
-    cancelGuide.setAttribute('r', '20');
-    cancelGuide.setAttribute('class', 'ld-joystick-cancel-guide');
-    ringSvg.appendChild(cancelGuide);
-
-    // Outer cooldown progress arc
+    // Outer cooldown track & arc (rotated -90deg around center so 0% starts at 12 o'clock)
     const track = document.createElementNS(svgNS, 'circle');
-    track.setAttribute('cx', '60');
-    track.setAttribute('cy', '60');
-    track.setAttribute('r', '52');
+    track.setAttribute('cx', String(PAD_CENTER));
+    track.setAttribute('cy', String(PAD_CENTER));
+    track.setAttribute('r', String(COOLDOWN_RADIUS));
     track.setAttribute('class', 'ld-joystick-track');
     ringSvg.appendChild(track);
 
     const cooldownArc = document.createElementNS(svgNS, 'circle');
-    cooldownArc.setAttribute('cx', '60');
-    cooldownArc.setAttribute('cy', '60');
-    cooldownArc.setAttribute('r', '52');
+    cooldownArc.setAttribute('cx', String(PAD_CENTER));
+    cooldownArc.setAttribute('cy', String(PAD_CENTER));
+    cooldownArc.setAttribute('r', String(COOLDOWN_RADIUS));
+    cooldownArc.setAttribute('transform', `rotate(-90 ${PAD_CENTER} ${PAD_CENTER})`);
     cooldownArc.setAttribute('class', 'ld-joystick-cooldown-arc');
     cooldownArc.setAttribute('stroke-dasharray', String(COOLDOWN_CIRCUMFERENCE));
     cooldownArc.setAttribute('stroke-dashoffset', '0');
     ringSvg.appendChild(cooldownArc);
+
+    // Deadzone / cancel inner guide ring
+    const cancelGuide = document.createElementNS(svgNS, 'circle');
+    cancelGuide.setAttribute('cx', String(PAD_CENTER));
+    cancelGuide.setAttribute('cy', String(PAD_CENTER));
+    cancelGuide.setAttribute('r', '18');
+    cancelGuide.setAttribute('class', 'ld-joystick-cancel-guide');
+    ringSvg.appendChild(cancelGuide);
+
+    // Supreme Duelist style crisp 4-way directional arrows
+    const arrowUp = document.createElementNS(svgNS, 'path');
+    arrowUp.setAttribute('d', 'M62 19 L70 30 L64.5 30 L64.5 34 L59.5 34 L59.5 30 L54 30 Z');
+    arrowUp.setAttribute('class', 'ld-joystick-arrow ld-joystick-arrow-up');
+    ringSvg.appendChild(arrowUp);
+
+    const otherArrows = document.createElementNS(svgNS, 'path');
+    otherArrows.setAttribute(
+      'd',
+      'M62 105 L54 94 L59.5 94 L59.5 90 L64.5 90 L64.5 94 L70 94 Z M19 62 L30 54 L30 59.5 L34 59.5 L34 64.5 L30 64.5 L30 70 Z M105 62 L94 70 L94 64.5 L90 64.5 L90 59.5 L94 59.5 L94 54 Z',
+    );
+    otherArrows.setAttribute('class', 'ld-joystick-arrow');
+    ringSvg.appendChild(otherArrows);
+
+    // Top-hemisphere Jump-Hold Charge Arc (track + smooth filling bright white/gold progress arc)
+    const jumpTrack = document.createElementNS(svgNS, 'path');
+    jumpTrack.setAttribute('d', JUMP_ARC_PATH);
+    jumpTrack.setAttribute('class', 'ld-joystick-jump-track');
+    ringSvg.appendChild(jumpTrack);
+
+    const jumpHoldArc = document.createElementNS(svgNS, 'path');
+    jumpHoldArc.setAttribute('d', JUMP_ARC_PATH);
+    jumpHoldArc.setAttribute('class', 'ld-joystick-jump-arc');
+    jumpHoldArc.setAttribute('stroke-dasharray', JUMP_ARC_LENGTH.toFixed(2));
+    jumpHoldArc.setAttribute('stroke-dashoffset', JUMP_ARC_LENGTH.toFixed(2));
+    ringSvg.appendChild(jumpHoldArc);
 
     const thumb = document.createElement('div');
     thumb.className = 'ld-joystick-thumb';
@@ -591,6 +653,7 @@ export class TouchInput {
       pad,
       primeRing,
       cooldownArc,
+      jumpHoldArc,
       thumb,
       badge,
       domainBtn,
@@ -669,7 +732,7 @@ export class TouchInput {
       });
     }
 
-    // Update live visuals every frame (thumb offset, prime glow, cooldown arc, domain charge, pips).
+    // Update live visuals every frame (thumb offset, prime glow, jump-hold arc, cooldown arc, domain charge, pips).
     for (const player of humans) {
       const cluster = this.clusters.get(player.id);
       if (!cluster) continue;
@@ -679,6 +742,13 @@ export class TouchInput {
       cluster.root.classList.toggle('is-dragging', dragging);
       cluster.root.classList.toggle('is-primed', dragging && snap.primed);
       cluster.root.classList.toggle('is-dead', !player.alive);
+
+      const holdProg = Math.max(0, Math.min(1, snap.jumpHoldProgress));
+      cluster.jumpHoldArc.setAttribute(
+        'stroke-dashoffset',
+        (JUMP_ARC_LENGTH * (1 - holdProg)).toFixed(2),
+      );
+      cluster.root.classList.toggle('is-charging-jump', holdProg > 0.01);
 
       const rectWidth = cluster.controller.radius || 50;
       const offsetX = cluster.controller.dx * Math.min(rectWidth * 0.72, 38);
@@ -728,7 +798,10 @@ export class TouchInput {
     }
   }
 
-  applyToPlayers(state: GameState): void {
+  applyToPlayers(state: GameState, dtSec = FIXED_DT): void {
+    const tickDt = state.phase === 'playing' ? dtSec : 0;
+    const holdDur = state.settings.jumpHoldTime ?? DEFAULT_JUMP_HOLD_TIME;
+
     for (const player of state.players) {
       if (player.slot !== 'human') continue;
 
@@ -747,10 +820,12 @@ export class TouchInput {
         player.input.aimActive = false;
         player.input.aimMagnitude = 0;
         player.input.jumpHeld = false;
+        player.input.jumpHoldProgress = 0;
         player.input.attackHeld = false;
         continue;
       }
 
+      cluster.controller.tick(tickDt, holdDur);
       const snap = cluster.controller.getInputSnapshot();
       const jumpPressed = cluster.controller.consumeJumpPressed();
 
@@ -762,6 +837,7 @@ export class TouchInput {
       player.input.aimMagnitude = snap.aimMagnitude;
       player.input.jumpHeld = snap.jumpHeld;
       player.input.jumpPressed = jumpPressed;
+      player.input.jumpHoldProgress = snap.jumpHoldProgress;
       player.input.dropThrough = snap.moveY > 0.72 && snap.aimMagnitude > 0.78;
       player.input.attackHeld = snap.aimActive && snap.aimMagnitude >= JOYSTICK_OUTER_PRIME;
 
